@@ -253,3 +253,301 @@ test("terminates a worker that finishes initializing after reset", async functio
   assert.equal(vm.runInContext("appState.screenshotDataUrl", parser.context), "");
   assert.equal(vm.runInContext("activeScreenshotOcrRun", parser.context), null);
 });
+
+test("normalizes zero-width, bidi, full-width chars, stray colons, and weird spaces without breaking emails or times", function () {
+  const parser = createParserContext();
+  const noisy = "  \u200B\uFEFFCustomer\u00A0:\u3000:\u200E:\uFF36\uFF29\uFF2E\uFF1A\u201310:30 AM  test@example.com  ";
+  const cleaned = vm.runInContext("cleanOcrText(" + JSON.stringify(noisy) + ")", parser.context);
+  assert.equal(cleaned, "Customer: VIN:-10:30 AM test@example.com");
+});
+
+test("extracts VINs split by random spaces, stray colons, and line breaks", function () {
+  const spaced = parseText("VIN : : : W B A 3 A 5 C 5 0 D F 1 2 3 4 5 6");
+  const colons = parseText("VIN : : : WBA : 3A5C5 : : 0DF : 123456");
+  const wrapped = parseText("VIN:\nWBA3A5C5\n0DF123456");
+  assert.equal(spaced["customer-vin"].value, "WBA3A5C50DF123456");
+  assert.equal(colons["customer-vin"].value, "WBA3A5C50DF123456");
+  assert.equal(wrapped["customer-vin"].value, "WBA3A5C50DF123456");
+});
+
+test("repairs OCR lookalikes in VINs without corrupting valid plant codes", function () {
+  assert.equal(parseText("VIN: WBA3A5C5ODFI23456")["customer-vin"].value, "WBA3A5C50DF123456");
+  assert.equal(parseText("VIN: WBA3A5C5QDFl23456")["customer-vin"].value, "WBA3A5C50DF123456");
+  assert.equal(parseText("VIN: SUXCR6C07L9B12345")["customer-vin"].value, "5UXCR6C07L9B12345");
+  assert.equal(parseText("VIN: W8A3A5C50DF123456")["customer-vin"].value, "WBA3A5C50DF123456");
+  assert.equal(parseText("VIN: WBA3A5C50DF1234S6")["customer-vin"].value, "WBA3A5C50DF123456");
+  assert.equal(parseText("VIN: WBA3A5C50DF12345G")["customer-vin"].value, "WBA3A5C50DF123456");
+  // plant code index 11 ('B') must remain untouched even though B/8 can look alike in serial digits
+  assert.equal(parseText("VIN: 5UXCR6C07L9B12345")["customer-vin"].value, "5UXCR6C07L9B12345");
+});
+
+test("extracts unlabeled messy non-BMW VIN and rejects bogus 17-char tokens", function () {
+  assert.equal(parseText("1HG CM826 : 33A 004352")["customer-vin"].value, "1HGCM82633A004352");
+  assert.equal(parseText("Order ref: 12345678901234567")["customer-vin"].value, "");
+  assert.equal(parseText("Header: ABCDEFGHIJKLMNOPQ")["customer-vin"].value, "");
+  assert.equal(parseText("Note: APPOINTMENTREMIND")["customer-vin"].value, "");
+});
+
+test("extracts customer number through arbitrary spaces, colons, line wraps, and OCR digit typos", function () {
+  assert.equal(parseText("Customer # : : : 482910")["customer-number"].value, "482910");
+  assert.equal(parseText("Cust.   Number  ::  48-2910")["customer-number"].value, "48-2910");
+  assert.equal(parseText("Account : ID : : (482 910)")["customer-number"].value, "482910");
+  assert.equal(parseText("Customer\nNumber : :\n482910")["customer-number"].value, "482910");
+  assert.equal(parseText("Customer ID: 48291O")["customer-number"].value, "482910");
+  assert.equal(parseText("Customer ID: 4829l0")["customer-number"].value, "482910");
+  assert.equal(parseText("Customer #: PENDING")["customer-number"].value, "");
+  assert.equal(parseText("Customer #: 12345678")["customer-number"].value, "");
+  assert.equal(parseText("Customer Name: Jane Doe\n2024")["customer-number"].value, "");
+  assert.equal(parseText("Customer Name: John Smith (VIP)")["customer-number"].value, "");
+  assert.equal(parseText("Customer Name: Jane Doe (III)")["customer-number"].value, "");
+});
+
+test("ignores messy RO and Tag tokens and parses colon-separated phone numbers", function () {
+  const fields = parseText([
+    "RO : : # : 884422",
+    "Tag : : # : 1234",
+    "Phone : : 604 : 555 : 0199",
+    "Customer Name : : Alice Wong",
+    "Customer # : : 48291"
+  ].join("\n"));
+  assert.equal(fields["customer-name"].value, "Alice Wong");
+  assert.equal(fields["customer-number"].value, "48291");
+  assert.equal(fields["customer-phone"].value, "604-555-0199");
+});
+
+test("parses ugly multi-field Tekion and AWP text blocks end to end", function () {
+  const tekionFields = parseText([
+    "\u200BRO : : # : 991234 | Tag :: # :: 551",
+    "Customer   Name : :  (CF) Coni Farrell",
+    "Customer\nNumber : :  7351O",
+    "Tel :: 604 : 555 : 0142",
+    "V\u00A0I\u00A0N : : : W8A : 8E9G5",
+    "4GNU : 12345"
+  ].join("\n"));
+  assert.equal(tekionFields["customer-name"].value, "Coni Farrell");
+  assert.equal(tekionFields["customer-number"].value, "73510");
+  assert.equal(tekionFields["customer-phone"].value, "604-555-0142");
+  assert.equal(tekionFields["customer-vin"].value, "WBA8E9G54GNU12345");
+
+  const awpFields = parseText([
+    "Repair   Order : : 445566",
+    "Client  ::  \uFF24\uFF2F\uFF25, \uFF2A\uFF21\uFF2E\uFF25  ::  (482 91l)",
+    "Mobile :: (778) 555:0188",
+    "VIN : : SUX CR6C0 : 7L9B : 12345"
+  ].join("\n"));
+  assert.equal(awpFields["customer-name"].value, "Jane Doe");
+  assert.equal(awpFields["customer-number"].value, "482911");
+  assert.equal(awpFields["customer-phone"].value, "778-555-0188");
+  assert.equal(awpFields["customer-vin"].value, "5UXCR6C07L9B12345");
+});
+
+test("pixel preprocessing helpers handle dark inversion, impulse despeckle, sharpening, and adaptive thresholding", function () {
+  const parser = createParserContext();
+
+  // light-mode alpha blend vs dark-mode inversion
+  const lightRgba = new Uint8ClampedArray([
+    240, 240, 240, 255,
+    0, 0, 0, 128
+  ]);
+  parser.context.__lightRgba = lightRgba;
+  const lightRes = vm.runInContext("rgbaToGrayscale(__lightRgba, 2, 1)", parser.context);
+  assert.equal(lightRes.isDarkBackground, false);
+  assert.ok(lightRes.gray[1] > 120 && lightRes.gray[1] < 135);
+
+  const darkRgba = new Uint8ClampedArray([
+    20, 20, 20, 255,
+    240, 240, 240, 255,
+    18, 18, 18, 255,
+    22, 22, 22, 255
+  ]);
+  parser.context.__darkRgba = darkRgba;
+  const darkRes = vm.runInContext("rgbaToGrayscale(__darkRgba, 4, 1)", parser.context);
+  assert.equal(darkRes.isDarkBackground, true);
+  assert.ok(darkRes.gray[0] > 230 && darkRes.gray[1] < 20);
+
+  // despeckle removes isolated black dot but keeps a 1px horizontal line intact
+  const w = 7;
+  const h = 7;
+  const speck = new Float32Array(w * h).fill(240);
+  speck[1 * w + 3] = 10; // isolated outlier
+  for (let x = 1; x <= 5; x++) {
+    speck[5 * w + x] = 10; // 1px horizontal stroke
+  }
+  parser.context.__speck = speck;
+  const despeckled = vm.runInContext("despeckleGrayscale3x3(__speck, 7, 7)", parser.context);
+  assert.ok(despeckled[1 * w + 3] > 200);
+  assert.equal(despeckled[5 * w + 3], 10);
+
+  // unsharp mask boosts local edge contrast across a soft transition
+  const soft = new Float32Array(9 * 3);
+  for (let y = 0; y < 3; y++) {
+    for (let x = 0; x < 9; x++) {
+      soft[y * 9 + x] = x < 4 ? 100 : (x === 4 ? 128 : 160);
+    }
+  }
+  parser.context.__soft = soft;
+  const sharp = vm.runInContext("unsharpMaskGrayscale(__soft, 9, 3, 0.8)", parser.context);
+  assert.ok(sharp[1 * 9 + 5] - sharp[1 * 9 + 3] > soft[1 * 9 + 5] - soft[1 * 9 + 3]);
+
+  // adaptive thresholding extracts dark ink on uneven left-to-right gradient and light-on-dark/dark-on-light panel
+  const gw = 80;
+  const gh = 40;
+  const grad = new Float32Array(gw * gh);
+  for (let y = 0; y < gh; y++) {
+    for (let x = 0; x < gw; x++) {
+      grad[y * gw + x] = 110 + (x / (gw - 1)) * 135;
+    }
+  }
+  // dark glyphs on both dark-ish left and bright right sides
+  for (let y = 14; y <= 26; y++) {
+    for (let x = 12; x <= 14; x++) grad[y * gw + x] = 35;
+    for (let x = 62; x <= 64; x++) grad[y * gw + x] = 90;
+  }
+  parser.context.__grad = grad;
+  const bin = vm.runInContext("adaptiveThresholdBradleyRoth(__grad, 80, 40, 8, 0.12)", parser.context);
+  assert.equal(bin[20 * gw + 13], 0);
+  assert.equal(bin[20 * gw + 63], 0);
+  assert.equal(bin[5 * gw + 10], 255);
+  assert.equal(bin[5 * gw + 70], 255);
+});
+
+test("estimateSkewAngleDegrees returns 0 for straight text and detects a 3-degree tilt", function () {
+  const parser = createParserContext();
+  const w = 180;
+  const h = 100;
+
+  function makeSyntheticText(angleDeg) {
+    const img = new Float32Array(w * h).fill(245);
+    const rad = angleDeg * Math.PI / 180;
+    const cosA = Math.cos(rad);
+    const sinA = Math.sin(rad);
+    const rows = [20, 40, 60, 80];
+    for (let r = 0; r < rows.length; r++) {
+      for (let x = 20; x < 160; x++) {
+        if ((x % 14) < 2) continue;
+        for (let dy = -2; dy <= 2; dy++) {
+          const sx = x - w * 0.5;
+          const sy = rows[r] + dy - h * 0.5;
+          const rx = Math.round(sx * cosA - sy * sinA + w * 0.5);
+          const ry = Math.round(sx * sinA + sy * cosA + h * 0.5);
+          if (rx >= 0 && rx < w && ry >= 0 && ry < h) {
+            img[ry * w + rx] = 20;
+          }
+        }
+      }
+    }
+    return img;
+  }
+
+  parser.context.__straight = makeSyntheticText(0);
+  parser.context.__tilted = makeSyntheticText(3);
+  const straightAngle = vm.runInContext("estimateSkewAngleDegrees(__straight, 180, 100)", parser.context);
+  const tiltedAngle = vm.runInContext("estimateSkewAngleDegrees(__tilted, 180, 100)", parser.context);
+
+  assert.equal(straightAngle, 0);
+  assert.ok(tiltedAngle >= 2 && tiltedAngle <= 4, "expected skew near +3 deg, got " + tiltedAngle);
+});
+
+test("runScreenshotOcr runs DPI/whitelist passes, adaptive binarized pass, and dictionary-off recovery", async function () {
+  const parser = createParserContext();
+  const statusAttrs = {};
+  parser.elements["ocr-status-text"] = {
+    textContent: "",
+    setAttribute: function (k, v) { statusAttrs[k] = v; }
+  };
+  const calls = [];
+  let lastParams = null;
+
+  parser.context.preprocessImageForOcr = function () {
+    return Promise.resolve({
+      fullDataUrl: "full-img",
+      binarizedDataUrl: "bin-img",
+      columnDataUrls: [],
+      deskewAngleDeg: 2.5
+    });
+  };
+  parser.context.window.Tesseract = {
+    createWorker: async function () {
+      return {
+        setParameters: async function (params) {
+          lastParams = params;
+        },
+        recognize: async function (imgUrl) {
+          calls.push({ imgUrl: imgUrl, params: Object.assign({}, lastParams) });
+          if (imgUrl === "full-img") {
+            return { data: { text: "Jane Doe", confidence: 65 } };
+          }
+          if (imgUrl === "bin-img" && lastParams.load_system_dawg === "0") {
+            return { data: { text: "VIN: WBA3A5C50DF123456", confidence: 88 } };
+          }
+          return { data: { text: "Customer # :: 482910", confidence: 84 } };
+        },
+        terminate: async function () {}
+      };
+    }
+  };
+
+  vm.runInContext('appState.screenshotDataUrl = "data:image/png;base64,abc";', parser.context);
+  await vm.runInContext("runScreenshotOcr()", parser.context);
+
+  assert.equal("preferredNameText" in parser.context, false);
+  assert.equal(calls.length, 5);
+  assert.equal(calls[0].imgUrl, "full-img");
+  assert.equal(calls[0].params.user_defined_dpi, "300");
+  assert.ok(calls[0].params.tessedit_char_whitelist.length > 20);
+  assert.equal(calls[2].imgUrl, "bin-img");
+  assert.equal(calls[4].imgUrl, "bin-img");
+  assert.equal(calls[4].params.load_system_dawg, "0");
+  assert.equal(calls[4].params.load_freq_dawg, "0");
+  assert.equal(parser.elements["customer-name"].value, "Jane Doe");
+  assert.equal(parser.elements["customer-number"].value, "482910");
+  assert.equal(parser.elements["customer-vin"].value, "WBA3A5C50DF123456");
+  assert.equal(statusAttrs["data-ocr-passes"], "5");
+  assert.equal(statusAttrs["data-ocr-deskew"], "2.5");
+});
+
+test("runScreenshotOcr skips fallback passes when Pass 1 extracts high-confidence valid fields", async function () {
+  const parser = createParserContext();
+  const statusAttrs = {};
+  parser.elements["ocr-status-text"] = {
+    textContent: "",
+    setAttribute: function (k, v) { statusAttrs[k] = v; }
+  };
+  let recognizeCount = 0;
+
+  parser.context.preprocessImageForOcr = function () {
+    return Promise.resolve({
+      fullDataUrl: "full-img",
+      binarizedDataUrl: "bin-img",
+      columnDataUrls: [],
+      deskewAngleDeg: 0
+    });
+  };
+  parser.context.window.Tesseract = {
+    createWorker: async function () {
+      return {
+        setParameters: async function () {},
+        recognize: async function () {
+          recognizeCount += 1;
+          return {
+            data: {
+              text: "Customer Name: Jane Doe\nCustomer #: 482910\nVIN: WBA3A5C50DF123456",
+              confidence: 92
+            }
+          };
+        },
+        terminate: async function () {}
+      };
+    }
+  };
+
+  vm.runInContext('appState.screenshotDataUrl = "data:image/png;base64,abc";', parser.context);
+  await vm.runInContext("runScreenshotOcr()", parser.context);
+
+  assert.equal(recognizeCount, 2);
+  assert.equal(statusAttrs["data-ocr-passes"], "2");
+  assert.equal(parser.elements["customer-name"].value, "Jane Doe");
+  assert.equal(parser.elements["customer-number"].value, "482910");
+  assert.equal(parser.elements["customer-vin"].value, "WBA3A5C50DF123456");
+});
+
