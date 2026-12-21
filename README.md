@@ -4,7 +4,7 @@ Turn a Tekion or AWP customer screenshot into a clean, ready-to-send Outlook ema
 
 ## Highlights
 
-- **Clipboard OCR & smart parsing (`Ctrl + V`):** Paste any screenshot or copied text to auto-extract customer name, variable-length customer #, phone number (`XXX-XXX-XXXX`), and full 17-character or 7-character AWP VINs (`WBA...`, `WMW...`, `WMZ...`, `SCA...`). Runs two contrast-normalized Tesseract passes with lookalike cleanup (`O`/`Q` -> `0`, `I` -> `1`), cancels overlapping scans, and releases buffers on reset.
+- **Clipboard OCR & smart parsing (`Ctrl + V`):** Paste any screenshot or messy copied text to auto-extract customer name, variable-length customer #, phone number (`XXX-XXX-XXXX`), and full 17-character or 7-character AWP VINs (`WBA...`, `WMW...`, `WMZ...`, `SCA...`, plus unlabeled 17-character VINs). Runs grayscale conversion with dark-mode inversion, upscaling up to 4.5 MP, automatic skew detection/deskew, 3x3 impulse despeckle, unsharp mask sharpening, contrast stretch, and Bradley-Roth adaptive thresholding before running Tesseract at 300 DPI with character whitelisting. If the first grayscale pass misses fields or returns low confidence, it follows up with an adaptive-binarized pass and a dictionary-off uppercase VIN/ID recovery pass. Normalizes stray/repeated colons, erratic spacing, line wraps, and invisible/full-width characters; validates ISO 3779 VIN check digits with lookalike repair (`O`/`Q` -> `0`, `I`/`l` -> `1`, `SUX` -> `5UX`, `W8A` -> `WBA`); extracts customer numbers across arbitrary spacing/colons/line breaks with OCR digit fixes on labeled or bracketed IDs (rejecting model years, pending placeholders, and 8+ digits); cancels overlapping scans; and releases buffers on reset.
 - **Live AWP last-7 & email builder:** Computes AWP last 7 digits automatically and updates Subject and Email Body live as you pick an advisor, toggle concerns, or type notes.
 - **Reusable email templates & quick picks:** Search and fill saved templates with live placeholders (`{{customerName}}`, `{{customerNumber}}`, `{{vin}}`, `{{advisorName}}`, `{{serviceDetails}}`, and more), edit advisors in one place, and organize custom categories and quick picks (including **Extended Warranty Inquiry**).
 - **One-click Outlook copy:** Copy Subject, plain email body, or body + pasted screenshot directly into Outlook, or open in your default mail client (`mailto:`).
@@ -36,7 +36,7 @@ If your computer blocks `.bat` files or PowerShell:
 
 ## Quick Workflow
 
-1. **Paste (`Ctrl + V`):** Snip a customer profile (`Win + Shift + S`) or copy text from Tekion/AWP and press `Ctrl + V` anywhere in the window.
+1. **Paste (`Ctrl + V`):** Snip a customer profile (`Win + Shift + S`) or copy messy text from Tekion/AWP (even with stray colons, erratic spaces, or line wraps) and press `Ctrl + V` anywhere in the window.
 2. **Select advisor, template & concerns:** Click the advisor pill, pick a saved template (or switch between price quote, status update, and callback), select service chips like **Oil Service** or **Extended Warranty Inquiry**, and add brief notes.
 3. **Copy into Outlook:** Click **copy subject**, **copy email body**, or **copy body + screenshot**, then paste into Outlook and send. Press `Alt + R` or click **reset** for the next call.
 
@@ -52,10 +52,10 @@ If your computer blocks `.bat` files or PowerShell:
 
 - `workslacker.bat` — single-click portable launcher and local config sync server
 - `open-workslacker.html` — detects the running local server port or falls back to `index.html`
-- `index.html`, `style.css`, `app.js` — dashboard UI, OCR pipeline, parser, and email builder
+- `index.html`, `style.css`, `app.js` — dashboard UI, multi-pass OCR preprocessing pipeline, messy text parser, and email builder
 - `advisors.json` / `advisors-config.js` — portable saved advisors, CC contacts, templates, and services
 - `HOW-TO-RUN-USB.txt` — plain-text USB quick-start guide
-- `tests/parser.test.cjs` — OCR/text parser regression tests
+- `tests/parser.test.cjs` — OCR preprocessing and messy text parser regression tests
 
 Run the parser tests locally (requires Node.js 18+):
 
