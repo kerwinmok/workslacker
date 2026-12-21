@@ -2290,123 +2290,396 @@ function detectVerticalBannerDividers(rawGray, width, height, scale) {
   return dividers;
 }
 
-const MAX_OCR_PIXEL_COUNT = 4000000;
+const MAX_OCR_PIXEL_COUNT = 4500000;
 const MAX_SCREENSHOT_FILE_SIZE_BYTES = 20 * 1024 * 1024;
+const OCR_CHAR_WHITELIST = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789 #:.,-/()[]|+@'&";
+const OCR_VIN_ID_WHITELIST = "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789:#- ()[]";
 
-// upscale small tekion snips, pad edges, split wide banners into columns, and boost contrast gently
+function rgbaToGrayscale(rgbaData, width, height) {
+  const pixelCount = width * height;
+  const gray = new Float32Array(pixelCount);
+  let brightnessTotal = 0;
+
+  for (let p = 0; p < pixelCount; p++) {
+    const i = p * 4;
+    const alpha = rgbaData[i + 3] / 255;
+    let lum = rgbaData[i] * 0.299 + rgbaData[i + 1] * 0.587 + rgbaData[i + 2] * 0.114;
+    if (alpha < 1) {
+      lum = lum * alpha + 255 * (1 - alpha);
+    }
+    gray[p] = lum;
+    brightnessTotal += lum;
+  }
+
+  const avgBrightness = pixelCount > 0 ? brightnessTotal / pixelCount : 255;
+  // invert dark-mode screenshots so tesseract always reads dark text on a light background
+  const isDarkBackground = avgBrightness < 115;
+  if (isDarkBackground) {
+    for (let p = 0; p < pixelCount; p++) {
+      gray[p] = 255 - gray[p];
+    }
+  }
+
+  return {
+    gray: gray,
+    avgBrightness: avgBrightness,
+    isDarkBackground: isDarkBackground
+  };
+}
+
+// remove isolated single-pixel impulse noise without blurring thin 1px UI text strokes
+function despeckleGrayscale3x3(gray, width, height) {
+  const out = new Float32Array(gray);
+  const diffThreshold = 35;
+  for (let y = 1; y < height - 1; y++) {
+    const row = y * width;
+    for (let x = 1; x < width - 1; x++) {
+      const idx = row + x;
+      const c = gray[idx];
+      const n = gray[idx - width];
+      const s = gray[idx + width];
+      const w = gray[idx - 1];
+      const e = gray[idx + 1];
+      const brightOutlier = (c - n > diffThreshold) && (c - s > diffThreshold) && (c - w > diffThreshold) && (c - e > diffThreshold);
+      const darkOutlier = (n - c > diffThreshold) && (s - c > diffThreshold) && (w - c > diffThreshold) && (e - c > diffThreshold);
+      if (brightOutlier || darkOutlier) {
+        const neighbors = [n, s, w, e].sort(function (a, b) { return a - b; });
+        out[idx] = (neighbors[1] + neighbors[2]) * 0.5;
+      }
+    }
+  }
+  return out;
+}
+
+// mild 3x3 separable Gaussian unsharp mask to sharpen anti-aliased or blurry UI text
+function unsharpMaskGrayscale(gray, width, height, amount) {
+  const strength = typeof amount === "number" ? amount : 0.65;
+  const temp = new Float32Array(width * height);
+  const out = new Float32Array(width * height);
+
+  for (let y = 0; y < height; y++) {
+    const row = y * width;
+    for (let x = 0; x < width; x++) {
+      const x0 = x > 0 ? x - 1 : 0;
+      const x2 = x + 1 < width ? x + 1 : width - 1;
+      temp[row + x] = gray[row + x0] * 0.25 + gray[row + x] * 0.5 + gray[row + x2] * 0.25;
+    }
+  }
+
+  for (let y = 0; y < height; y++) {
+    const y0 = y > 0 ? y - 1 : 0;
+    const y2 = y + 1 < height ? y + 1 : height - 1;
+    const row0 = y0 * width;
+    const row = y * width;
+    const row2 = y2 * width;
+    for (let x = 0; x < width; x++) {
+      const blurred = temp[row0 + x] * 0.25 + temp[row + x] * 0.5 + temp[row2 + x] * 0.25;
+      let val = gray[row + x] + strength * (gray[row + x] - blurred);
+      if (val < 0) val = 0;
+      else if (val > 255) val = 255;
+      out[row + x] = val;
+    }
+  }
+  return out;
+}
+
+function stretchContrastGrayscale(gray) {
+  const pixelCount = gray.length;
+  const out = new Float32Array(pixelCount);
+  if (pixelCount === 0) {
+    return out;
+  }
+
+  const histogram = new Uint32Array(256);
+  for (let p = 0; p < pixelCount; p++) {
+    let bin = Math.round(gray[p]);
+    if (bin < 0) bin = 0;
+    else if (bin > 255) bin = 255;
+    histogram[bin]++;
+  }
+
+  const percentileGray = function (percentile) {
+    const target = Math.max(1, Math.floor(pixelCount * percentile));
+    let total = 0;
+    for (let bin = 0; bin < 256; bin++) {
+      total += histogram[bin];
+      if (total >= target) {
+        return bin;
+      }
+    }
+    return 255;
+  };
+
+  const lowGray = percentileGray(0.02);
+  const highGray = percentileGray(0.98);
+  const contrastRange = highGray - lowGray;
+
+  for (let p = 0; p < pixelCount; p++) {
+    let contrasted;
+    if (contrastRange >= 32) {
+      contrasted = (gray[p] - lowGray) * 255 / contrastRange;
+    } else {
+      contrasted = (gray[p] - 128) * 1.32 + 128;
+    }
+    if (contrasted < 0) contrasted = 0;
+    else if (contrasted > 255) contrasted = 255;
+    out[p] = contrasted;
+  }
+  return out;
+}
+
+// O(W*H) integral-image Bradley-Roth local adaptive thresholding with a flat-background floor
+function adaptiveThresholdBradleyRoth(gray, width, height, windowRadius, tPercent) {
+  const radius = typeof windowRadius === "number" && windowRadius >= 1
+    ? Math.round(windowRadius)
+    : Math.max(8, Math.round(Math.min(width, height) * 0.03));
+  const t = typeof tPercent === "number" ? tPercent : 0.10;
+  const minLocalDrop = 10;
+
+  const stride = width + 1;
+  const integral = new Float64Array(stride * (height + 1));
+  for (let y = 0; y < height; y++) {
+    let rowSum = 0;
+    const srcRow = y * width;
+    const dstRow = (y + 1) * stride;
+    const prevRow = y * stride;
+    for (let x = 0; x < width; x++) {
+      rowSum += gray[srcRow + x];
+      integral[dstRow + x + 1] = integral[prevRow + x + 1] + rowSum;
+    }
+  }
+
+  const out = new Float32Array(width * height);
+  const factor = 1 - t;
+  for (let y = 0; y < height; y++) {
+    const y0 = Math.max(0, y - radius);
+    const y1 = Math.min(height - 1, y + radius);
+    const rowOff = y * width;
+    const intY0 = y0 * stride;
+    const intY1 = (y1 + 1) * stride;
+    for (let x = 0; x < width; x++) {
+      const x0 = Math.max(0, x - radius);
+      const x1 = Math.min(width - 1, x + radius);
+      const count = (x1 - x0 + 1) * (y1 - y0 + 1);
+      const sum = integral[intY1 + x1 + 1] - integral[intY0 + x1 + 1] - integral[intY1 + x0] + integral[intY0 + x0];
+      const mean = sum / count;
+      const val = gray[rowOff + x];
+      out[rowOff + x] = (val < mean * factor && val < mean - minLocalDrop) ? 0 : 255;
+    }
+  }
+  return out;
+}
+
+// estimate skew angle in [-6, +6] degrees (0.5 deg steps) via horizontal projection variance; returns 0 for straight snips
+function estimateSkewAngleDegrees(gray, width, height) {
+  if (width < 40 || height < 20) {
+    return 0;
+  }
+
+  const maxDim = 240;
+  const dsScale = Math.min(1, maxDim / Math.max(width, height));
+  const dw = Math.max(20, Math.round(width * dsScale));
+  const dh = Math.max(12, Math.round(height * dsScale));
+  const ds = new Float32Array(dw * dh);
+
+  let sum = 0;
+  for (let y = 0; y < dh; y++) {
+    const sy = Math.min(height - 1, Math.floor(y / dsScale));
+    for (let x = 0; x < dw; x++) {
+      const sx = Math.min(width - 1, Math.floor(x / dsScale));
+      const v = gray[sy * width + sx];
+      ds[y * dw + x] = v;
+      sum += v;
+    }
+  }
+  const mean = sum / (dw * dh);
+  const inkX = [];
+  const inkY = [];
+  for (let y = 1; y < dh - 1; y++) {
+    const row = y * dw;
+    for (let x = 1; x < dw - 1; x++) {
+      const v = ds[row + x];
+      const gx = Math.abs(ds[row + x + 1] - ds[row + x - 1]);
+      const gy = Math.abs(ds[row + dw + x] - ds[row - dw + x]);
+      if (v < mean - 22 || gx + gy > 42) {
+        inkX.push(x - dw * 0.5);
+        inkY.push(y - dh * 0.5);
+      }
+    }
+  }
+
+  if (inkX.length < 30) {
+    return 0;
+  }
+
+  const maxBins = dh + dw;
+  const centerBin = Math.floor(maxBins * 0.5);
+  const bins = new Uint32Array(maxBins);
+
+  const scoreAngle = function (deg) {
+    bins.fill(0);
+    const rad = deg * Math.PI / 180;
+    const sinA = Math.sin(rad);
+    const cosA = Math.cos(rad);
+    for (let i = 0; i < inkX.length; i++) {
+      // Matches Canvas ctx.rotate(-rad) direction so rotating by -bestAngle levels skewed text.
+      const bin = Math.round(-inkX[i] * sinA + inkY[i] * cosA) + centerBin;
+      if (bin >= 0 && bin < maxBins) {
+        bins[bin]++;
+      }
+    }
+    let varianceSum = 0;
+    for (let b = 0; b < maxBins; b++) {
+      const c = bins[b];
+      if (c > 0) {
+        varianceSum += c * c;
+      }
+    }
+    return varianceSum;
+  };
+
+  const zeroScore = scoreAngle(0);
+  if (zeroScore <= 0) {
+    return 0;
+  }
+
+  let bestAngle = 0;
+  let bestScore = zeroScore;
+  for (let deg = -6; deg <= 6; deg += 0.5) {
+    if (deg === 0) {
+      continue;
+    }
+    const sc = scoreAngle(deg);
+    if (sc > bestScore) {
+      bestScore = sc;
+      bestAngle = deg;
+    }
+  }
+
+  if (bestAngle !== 0 && bestScore >= zeroScore * 1.12) {
+    return bestAngle;
+  }
+  return 0;
+}
+
+function writeGrayscaleToRgba(gray, rgbaData) {
+  const pixelCount = gray.length;
+  for (let p = 0; p < pixelCount; p++) {
+    const i = p * 4;
+    const v = gray[p];
+    rgbaData[i] = v;
+    rgbaData[i + 1] = v;
+    rgbaData[i + 2] = v;
+    rgbaData[i + 3] = 255;
+  }
+}
+
+function buildPaddedCanvasDataUrl(sourceCanvas, pad) {
+  const outCanvas = document.createElement("canvas");
+  outCanvas.width = sourceCanvas.width + pad * 2;
+  outCanvas.height = sourceCanvas.height + pad * 2;
+  const outCtx = outCanvas.getContext("2d");
+  try {
+    if (outCtx) {
+      outCtx.fillStyle = "#ffffff";
+      outCtx.fillRect(0, 0, outCanvas.width, outCanvas.height);
+      outCtx.drawImage(sourceCanvas, pad, pad);
+      return outCanvas.toDataURL("image/png");
+    }
+    return sourceCanvas.toDataURL("image/png");
+  } finally {
+    outCanvas.width = 0;
+    outCanvas.height = 0;
+  }
+}
+
+// upscale small tekion snips, deskew tilted shots, despeckle, sharpen, stretch contrast, and emit adaptive binarized copy
 function preprocessImageForOcr(dataUrl) {
   return new Promise(function (resolve, reject) {
     const img = new Image();
     img.onload = function () {
       let workCanvas = null;
-      let paddedCanvas = null;
-      let rawGray = null;
+      let deskewCanvas = null;
+      let binCanvas = null;
+      let grayState = null;
       try {
         let scale = 1;
-        if (img.height < 120) {
-          scale = Math.min(4, Math.max(3, Math.ceil(220 / img.height)));
+        if (img.height < 160) {
+          scale = Math.min(4, Math.max(3, Math.ceil(240 / img.height)));
           const maxScaleForWidth = Math.floor(3600 / img.width) || 1;
           scale = Math.max(1, Math.min(scale, maxScaleForWidth));
-        } else if (img.width < 1200 || img.height < 400) {
+        } else if (img.width < 1400 || img.height < 500) {
           scale = 2;
         }
 
         const pixelLimitScale = Math.sqrt(MAX_OCR_PIXEL_COUNT / (img.width * img.height));
         scale = Math.min(scale, pixelLimitScale);
-        const scaledW = Math.max(1, Math.floor(img.width * scale));
-        const scaledH = Math.max(1, Math.floor(img.height * scale));
+        let scaledW = Math.max(1, Math.floor(img.width * scale));
+        let scaledH = Math.max(1, Math.floor(img.height * scale));
         const pad = 24;
 
         workCanvas = document.createElement("canvas");
         workCanvas.width = scaledW;
         workCanvas.height = scaledH;
-        const workCtx = workCanvas.getContext("2d");
+        let workCtx = workCanvas.getContext("2d");
         if (!workCtx) {
           throw new Error("could not create image canvas for OCR");
         }
         workCtx.imageSmoothingEnabled = true;
         workCtx.imageSmoothingQuality = "high";
+        workCtx.fillStyle = "#ffffff";
+        workCtx.fillRect(0, 0, scaledW, scaledH);
         workCtx.drawImage(img, 0, 0, scaledW, scaledH);
 
-        const imageData = workCtx.getImageData(0, 0, scaledW, scaledH);
-        const data = imageData.data;
-        const pixelCount = data.length / 4;
-        rawGray = new Float32Array(pixelCount);
+        let imageData = workCtx.getImageData(0, 0, scaledW, scaledH);
+        grayState = rgbaToGrayscale(imageData.data, scaledW, scaledH);
+        const deskewAngleDeg = estimateSkewAngleDegrees(grayState.gray, scaledW, scaledH);
 
-        let brightnessTotal = 0;
-        for (let p = 0; p < pixelCount; p++) {
-          const i = p * 4;
-          const gray = data[i] * 0.299 + data[i + 1] * 0.587 + data[i + 2] * 0.114;
-          rawGray[p] = gray;
-          brightnessTotal = brightnessTotal + gray;
-        }
-        const avgBrightness = brightnessTotal / pixelCount;
-        // invert dark-mode screenshots so tesseract always reads dark text on a light background
-        const isDarkBackground = avgBrightness < 115;
-        if (isDarkBackground) {
-          for (let p = 0; p < pixelCount; p++) {
-            rawGray[p] = 255 - rawGray[p];
-          }
-        }
+        if (Math.abs(deskewAngleDeg) >= 0.5) {
+          const rad = -deskewAngleDeg * Math.PI / 180;
+          const absCos = Math.abs(Math.cos(rad));
+          const absSin = Math.abs(Math.sin(rad));
+          const rotW = Math.max(1, Math.ceil(scaledW * absCos + scaledH * absSin));
+          const rotH = Math.max(1, Math.ceil(scaledW * absSin + scaledH * absCos));
+          if (rotW * rotH <= MAX_OCR_PIXEL_COUNT * 1.25) {
+            deskewCanvas = document.createElement("canvas");
+            deskewCanvas.width = rotW;
+            deskewCanvas.height = rotH;
+            const deskewCtx = deskewCanvas.getContext("2d");
+            if (deskewCtx) {
+              deskewCtx.fillStyle = grayState.isDarkBackground ? "#000000" : "#ffffff";
+              deskewCtx.fillRect(0, 0, rotW, rotH);
+              deskewCtx.translate(rotW * 0.5, rotH * 0.5);
+              deskewCtx.rotate(rad);
+              deskewCtx.imageSmoothingEnabled = true;
+              deskewCtx.imageSmoothingQuality = "high";
+              deskewCtx.drawImage(workCanvas, -scaledW * 0.5, -scaledH * 0.5);
 
-        const histogram = new Uint32Array(256);
-        for (let p = 0; p < pixelCount; p++) {
-          histogram[Math.round(rawGray[p])]++;
-        }
-        const percentileGray = function (percentile) {
-          const target = Math.max(1, Math.floor(pixelCount * percentile));
-          let total = 0;
-          for (let gray = 0; gray < histogram.length; gray++) {
-            total += histogram[gray];
-            if (total >= target) {
-              return gray;
+              workCanvas.width = 0;
+              workCanvas.height = 0;
+              workCanvas = deskewCanvas;
+              deskewCanvas = null;
+              workCtx = deskewCtx;
+              scaledW = rotW;
+              scaledH = rotH;
+              imageData = workCtx.getImageData(0, 0, scaledW, scaledH);
+              grayState = rgbaToGrayscale(imageData.data, scaledW, scaledH);
             }
           }
-          return 255;
-        };
-        const lowGray = percentileGray(0.02);
-        const highGray = percentileGray(0.98);
-        const contrastRange = highGray - lowGray;
+        }
+
+        const despeckled = despeckleGrayscale3x3(grayState.gray, scaledW, scaledH);
+        const sharpened = unsharpMaskGrayscale(despeckled, scaledW, scaledH, 0.65);
+        const stretched = stretchContrastGrayscale(sharpened);
 
         let dividers = [];
         if (img.width / img.height >= 3.2) {
-          dividers = detectVerticalBannerDividers(rawGray, scaledW, scaledH, scale);
+          dividers = detectVerticalBannerDividers(stretched, scaledW, scaledH, scale);
         }
 
-        // stretch the screenshot's useful tonal range so selected and low-contrast text stays readable
-        for (let p = 0; p < pixelCount; p++) {
-          const i = p * 4;
-          let contrasted;
-          if (contrastRange >= 32) {
-            contrasted = (rawGray[p] - lowGray) * 255 / contrastRange;
-          } else {
-            contrasted = (rawGray[p] - 128) * 1.32 + 128;
-          }
-          if (contrasted < 0) {
-            contrasted = 0;
-          }
-          if (contrasted > 255) {
-            contrasted = 255;
-          }
-          data[i] = contrasted;
-          data[i + 1] = contrasted;
-          data[i + 2] = contrasted;
-        }
+        writeGrayscaleToRgba(stretched, imageData.data);
         workCtx.putImageData(imageData, 0, 0);
-
-        paddedCanvas = document.createElement("canvas");
-        paddedCanvas.width = scaledW + pad * 2;
-        paddedCanvas.height = scaledH + pad * 2;
-        const paddedCtx = paddedCanvas.getContext("2d");
-        let fullDataUrl = dataUrl;
-        if (paddedCtx) {
-          paddedCtx.fillStyle = "#ffffff";
-          paddedCtx.fillRect(0, 0, paddedCanvas.width, paddedCanvas.height);
-          paddedCtx.drawImage(workCanvas, pad, pad);
-          fullDataUrl = paddedCanvas.toDataURL("image/png");
-        } else {
-          fullDataUrl = workCanvas.toDataURL("image/png");
-        }
+        const fullDataUrl = buildPaddedCanvasDataUrl(workCanvas, pad);
 
         const columnDataUrls = [];
         if (dividers.length >= 1) {
@@ -2427,25 +2700,43 @@ function preprocessImageForOcr(dataUrl) {
           }
         }
 
-        const result = {
-          fullDataUrl: fullDataUrl,
-          columnDataUrls: []
-        };
-        if (columnDataUrls.length >= 2) {
-          result.columnDataUrls = columnDataUrls;
+        const binarized = adaptiveThresholdBradleyRoth(stretched, scaledW, scaledH);
+        binCanvas = document.createElement("canvas");
+        binCanvas.width = scaledW;
+        binCanvas.height = scaledH;
+        const binCtx = binCanvas.getContext("2d");
+        let binarizedDataUrl = fullDataUrl;
+        if (binCtx) {
+          const binImageData = binCtx.createImageData(scaledW, scaledH);
+          writeGrayscaleToRgba(binarized, binImageData.data);
+          binCtx.putImageData(binImageData, 0, 0);
+          binarizedDataUrl = buildPaddedCanvasDataUrl(binCanvas, pad);
         }
-        resolve(result);
+
+        resolve({
+          fullDataUrl: fullDataUrl,
+          binarizedDataUrl: binarizedDataUrl,
+          columnDataUrls: columnDataUrls.length >= 2 ? columnDataUrls : [],
+          deskewAngleDeg: deskewAngleDeg,
+          isDarkBackground: grayState.isDarkBackground,
+          width: scaledW,
+          height: scaledH
+        });
       } catch (err) {
         reject(err);
       } finally {
-        rawGray = null;
+        grayState = null;
         if (workCanvas) {
           workCanvas.width = 0;
           workCanvas.height = 0;
         }
-        if (paddedCanvas) {
-          paddedCanvas.width = 0;
-          paddedCanvas.height = 0;
+        if (deskewCanvas) {
+          deskewCanvas.width = 0;
+          deskewCanvas.height = 0;
+        }
+        if (binCanvas) {
+          binCanvas.width = 0;
+          binCanvas.height = 0;
         }
         img.onload = null;
         img.onerror = null;
@@ -2605,6 +2896,65 @@ function cancelScreenshotOcr() {
   return terminateScreenshotOcrWorker(run);
 }
 
+function assessOcrExtraction(text) {
+  const cleaned = cleanOcrText(text || "");
+  if (cleaned === "") {
+    return {
+      hasVin17: false,
+      hasValidVin: false,
+      hasCustNum: false,
+      hasName: false
+    };
+  }
+
+  const vinInfo = extractAndCleanVin(cleaned);
+  const hasVin17 = vinInfo.vin.length === 17;
+  const hasValidVin = hasVin17 && isValidVinCheckDigit(vinInfo.vin);
+  const phoneInfo = extractPhoneFromText(cleaned);
+  const scrubbed = scrubNonCustomerText(cleaned, vinInfo.matchedTokens);
+  let custNum = extractLabeledCustomerNumber(scrubbed);
+  let name = "";
+
+  const nameRegex = /\b(?:customer[ \t]*name|client[ \t]*name|(?:customer|client)(?![ \t:.\-\r\n]*(?:id|no\.?|num\.?|number|#))|name)(?:(?:[ \t]*[:#\-][ \t]*)+(?:\r?\n[ \t]*)?|\r?\n[ \t]*)([^\r\n]+)/gi;
+  let nameMatch = nameRegex.exec(scrubbed);
+  while (nameMatch !== null) {
+    const cleanedLabeledLine = nameMatch[1]
+      .split("|")[0]
+      .replace(/\s+(?:Vehicle|Phone|Email|VIN|Last\s+Visit|Appointment|Upcoming|Notify|Cancel|Edit|RO\s*#|Tag\s*#)\b.*/i, "")
+      .replace(/\s*\([^0-9)]{0,5}\)\s*$/g, "")
+      .replace(/\s*[^\w)\]]+\s*$/, "")
+      .trim();
+    if (!/^(?:customer|cust\.?|client|account|acct\.?|phone|tel|cell|vin|ro|repair|tag|email|advisor|vehicle|model|year)\b/i.test(cleanedLabeledLine)) {
+      const splitLabeled = splitNameAndCustomerNumber(cleanedLabeledLine);
+      const cleanedLabeledName = stripLeadingAvatarInitials(splitLabeled.name);
+      if (cleanedLabeledName !== "" && !isNonCustomerNameText(cleanedLabeledName)) {
+        name = cleanedLabeledName;
+      }
+      if (splitLabeled.customerNumber !== "" && custNum === "") {
+        custNum = splitLabeled.customerNumber;
+      }
+      if (name !== "") {
+        break;
+      }
+    }
+    nameMatch = nameRegex.exec(scrubbed);
+  }
+
+  if (custNum === "") {
+    custNum = findBestUnlabeledCustomerNumber(scrubbed, name);
+  }
+  if (name === "") {
+    name = findBestUnlabeledPersonName(cleaned, scrubbed, phoneInfo);
+  }
+
+  return {
+    hasVin17: hasVin17,
+    hasValidVin: hasValidVin,
+    hasCustNum: custNum !== "",
+    hasName: name !== ""
+  };
+}
+
 async function runScreenshotOcr() {
   if (!appState.screenshotDataUrl) {
     showToast("paste a screenshot first before running ocr.");
@@ -2645,10 +2995,8 @@ async function runScreenshotOcr() {
     const prep = await preprocessImageForOcr(screenshotDataUrl);
     if (activeScreenshotOcrRun !== run) return;
 
-    let ocrImages = [prep.fullDataUrl];
-    if (prep.columnDataUrls.length >= 2) {
-      ocrImages = prep.columnDataUrls;
-    }
+    const usedColumns = Boolean(prep.columnDataUrls && prep.columnDataUrls.length >= 2);
+    const ocrImages = usedColumns ? prep.columnDataUrls : [prep.fullDataUrl];
     if (typeof window.Tesseract.createWorker === "function") {
       run.workerCreationPromise = window.Tesseract.createWorker("eng");
       run.worker = await run.workerCreationPromise;
@@ -2656,44 +3004,106 @@ async function runScreenshotOcr() {
     }
 
     const recognizedTexts = [];
-    for (let i = 0; i < ocrImages.length; i++) {
+    let preferredNameText = "";
+    let confidenceSum = 0;
+    let confidenceCount = 0;
+    let passesRun = 0;
+
+    const runRecognitionPass = async function (imageUrl, params) {
       if (run.worker && typeof run.worker.setParameters === "function") {
-        await run.worker.setParameters({ tessedit_pageseg_mode: "6", preserve_interword_spaces: "1" });
-        if (activeScreenshotOcrRun !== run) return;
+        await run.worker.setParameters(params);
+        if (activeScreenshotOcrRun !== run) return false;
       }
-      let standardResult;
+      let result;
       if (run.worker) {
-        standardResult = await run.worker.recognize(ocrImages[i]);
+        result = await run.worker.recognize(imageUrl);
       } else {
-        standardResult = await window.Tesseract.recognize(ocrImages[i], "eng");
+        result = await window.Tesseract.recognize(imageUrl, "eng");
       }
-      if (activeScreenshotOcrRun !== run) return;
-      const standardText = extractStructuredTextFromOcrData(standardResult.data);
-      if (standardText !== "") {
-        recognizedTexts.push(standardText);
+      if (activeScreenshotOcrRun !== run) return false;
+      passesRun += 1;
+      if (result && result.data) {
+        if (typeof result.data.confidence === "number" && isFinite(result.data.confidence)) {
+          confidenceSum += result.data.confidence;
+          confidenceCount += 1;
+        }
+        const extracted = extractStructuredTextFromOcrData(result.data);
+        if (extracted !== "") {
+          recognizedTexts.push(extracted);
+        }
       }
+      return true;
+    };
+
+    const baseParams = function (psm) {
+      return {
+        tessedit_pageseg_mode: psm,
+        preserve_interword_spaces: "1",
+        user_defined_dpi: "300",
+        tessedit_char_whitelist: OCR_CHAR_WHITELIST
+      };
+    };
+
+    // Pass 1: grayscale contrast-enhanced image (or split banner columns) with PSM 6 + PSM 11
+    for (let i = 0; i < ocrImages.length; i++) {
+      const okStandard = await runRecognitionPass(ocrImages[i], baseParams("6"));
+      if (!okStandard) return;
 
       if (run.worker && typeof run.worker.setParameters === "function") {
-        await run.worker.setParameters({ tessedit_pageseg_mode: "11", preserve_interword_spaces: "1" });
-        if (activeScreenshotOcrRun !== run) return;
-        const sparseResult = await run.worker.recognize(ocrImages[i]);
-        if (activeScreenshotOcrRun !== run) return;
-        const sparseText = extractStructuredTextFromOcrData(sparseResult.data);
-        if (sparseText !== "") {
-          recognizedTexts.push(sparseText);
-        }
+        const okSparse = await runRecognitionPass(ocrImages[i], baseParams("11"));
+        if (!okSparse) return;
       }
 
       if (i === ocrImages.length - 1) {
         preferredNameText = recognizedTexts.slice(-2).join("\n");
       }
     }
+
+    let status = assessOcrExtraction(recognizedTexts.join("\n"));
+
+    // if banner column splitting missed VIN or customer #, scan the full preprocessed image as well
+    if (usedColumns && (!status.hasValidVin || !status.hasCustNum)) {
+      const okFull = await runRecognitionPass(prep.fullDataUrl, baseParams("6"));
+      if (!okFull) return;
+      status = assessOcrExtraction(recognizedTexts.join("\n"));
+    }
+
+    const avgConfidence = confidenceCount > 0 ? (confidenceSum / confidenceCount) : 100;
+
+    // Pass 2: adaptive binarized fallback for uneven lighting, colored badges, or low-confidence reads
+    if (prep.binarizedDataUrl && (!status.hasValidVin || !status.hasCustNum || !status.hasName || avgConfidence < 78)) {
+      const okBinStandard = await runRecognitionPass(prep.binarizedDataUrl, baseParams("6"));
+      if (!okBinStandard) return;
+
+      if (run.worker && typeof run.worker.setParameters === "function") {
+        const okBinSparse = await runRecognitionPass(prep.binarizedDataUrl, baseParams("11"));
+        if (!okBinSparse) return;
+      }
+      status = assessOcrExtraction(recognizedTexts.join("\n"));
+    }
+
+    // Pass 3: dictionary-off VIN/ID recovery pass restricted to uppercase alphanumerics and delimiters
+    if (run.worker && typeof run.worker.setParameters === "function" && (!status.hasVin17 || !status.hasCustNum)) {
+      const targetUrl = prep.binarizedDataUrl || prep.fullDataUrl;
+      const okRecovery = await runRecognitionPass(targetUrl, {
+        tessedit_pageseg_mode: "11",
+        preserve_interword_spaces: "1",
+        user_defined_dpi: "300",
+        tessedit_char_whitelist: OCR_VIN_ID_WHITELIST,
+        load_system_dawg: "0",
+        load_freq_dawg: "0"
+      });
+      if (!okRecovery) return;
+    }
+
     const combinedText = cleanOcrText(recognizedTexts.join("\n"));
 
     if (activeScreenshotOcrRun !== run) return;
     parseTekionOrAwpText(combinedText, { clearPrevious: true, preferredNameText: preferredNameText });
     if (statusText) {
       statusText.setAttribute("data-last-ocr", combinedText.slice(0, 600));
+      statusText.setAttribute("data-ocr-passes", String(passesRun));
+      statusText.setAttribute("data-ocr-deskew", String(prep.deskewAngleDeg || 0));
       statusText.textContent = "ocr done — verify fields below.";
     }
   } catch (err) {
