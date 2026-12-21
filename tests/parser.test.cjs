@@ -286,6 +286,9 @@ test("extracts unlabeled messy non-BMW VIN and rejects bogus 17-char tokens", fu
   assert.equal(parseText("Order ref: 12345678901234567")["customer-vin"].value, "");
   assert.equal(parseText("Header: ABCDEFGHIJKLMNOPQ")["customer-vin"].value, "");
   assert.equal(parseText("Note: APPOINTMENTREMIND")["customer-vin"].value, "");
+  assert.equal(parseText("fs Phone: 604.9550123")["customer-vin"].value, "");
+  assert.equal(parseText("EL1E6PEE7EEAE0S0E")["customer-vin"].value, "");
+  assert.equal(parseText("EL 1E 6P EE 7E EA E0 S0 E")["customer-vin"].value, "");
 });
 
 test("extracts customer number through arbitrary spaces, colons, line wraps, and OCR digit typos", function () {

@@ -1425,8 +1425,21 @@ function extractAndCleanVin(rawText) {
     if (!cleanedVin) {
       return;
     }
-    if (isMessyUnlabeled && !isValidVinCheckDigit(cleanedVin) && KNOWN_VIN_PREFIXES.indexOf(cleanedVin.slice(0, 3)) === -1) {
+    const hasKnownPrefix = KNOWN_VIN_PREFIXES.indexOf(cleanedVin.slice(0, 3)) !== -1;
+    if (isMessyUnlabeled && !isValidVinCheckDigit(cleanedVin) && !hasKnownPrefix) {
       return;
+    }
+    if (!isLabeled && cleanedVin.length === 17 && !hasKnownPrefix) {
+      const rawSpanText = String(rawSpan || "");
+      const serialDigits = cleanedVin.slice(12, 17).match(/[0-9]/g) || [];
+      if (
+        VIN_FIELD_STOP_REGEX.test(rawSpanText) ||
+        PHONE_EXTRACT_REGEX.test(rawSpanText) ||
+        !/[A-HJ-NPR-TV-Y1-9]/.test(cleanedVin.charAt(9)) ||
+        serialDigits.length < 4
+      ) {
+        return;
+      }
     }
     const score = scoreVinCandidate(cleanedVin, isLabeled);
     if (score < 0) {
@@ -1542,6 +1555,9 @@ function extractAndCleanVin(rawText) {
       for (let s = 0; s < chunks.length; s++) {
         let compact = "";
         for (let e = s; e < chunks.length; e++) {
+          if ((e - s + 1) > 6 || VIN_FIELD_STOP_REGEX.test(chunks[e].text)) {
+            break;
+          }
           if (e > s) {
             const between = winText.slice(chunks[e - 1].end, chunks[e].start);
             if (!/^[ \t:\-.\n]+$/.test(between) || between.length > 5) {
