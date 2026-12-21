@@ -1171,43 +1171,193 @@ function extractLast7Vin(rawVin) {
   return cleaned.slice(cleaned.length - 7);
 }
 
-// clean up a vin candidate and fix common ocr lookalikes (O/Q -> 0, I -> 1)
+const VIN_TRANSLITERATION = {
+  A: 1, B: 2, C: 3, D: 4, E: 5, F: 6, G: 7, H: 8,
+  J: 1, K: 2, L: 3, M: 4, N: 5, P: 7, R: 9,
+  S: 2, T: 3, U: 4, V: 5, W: 6, X: 7, Y: 8, Z: 9
+};
+const VIN_WEIGHTS = [8, 7, 6, 5, 4, 3, 2, 10, 0, 9, 8, 7, 6, 5, 4, 3, 2];
+const VIN_FIELD_STOP_REGEX = /\b(?:customer|cust\.?|client|account|acct\.?|name|phone|tel|cell|mobile|email|advisor|repair\s+order|tag|plate|mileage|odometer|model|year|status|date|time|service|concern|notes)\b|\bro\s*[:#]|\|/i;
+const VIN_EXTENDED_PREFIXES = KNOWN_VIN_PREFIXES.concat(["SUX", "SYM", "SUM", "W8A", "W8S", "W8W", "W8X", "W8Y"]);
+const VIN_PREFIX_FLEX_REGEX = new RegExp(
+  "(?:^|[^A-Za-z0-9])((?:" +
+    VIN_EXTENDED_PREFIXES.map(function (p) {
+      return p.split("").join("[ \\t:\\-]*");
+    }).join("|") +
+  ")[A-Za-z0-9 \\t:\\-.\n]{12,42})",
+  "gi"
+);
+
+function computeVinCheckDigit(vin17) {
+  const v = String(vin17 || "").toUpperCase();
+  if (!/^[A-HJ-NPR-Z0-9]{17}$/.test(v)) {
+    return "";
+  }
+  let sum = 0;
+  for (let i = 0; i < 17; i++) {
+    const ch = v.charAt(i);
+    let val;
+    if (ch >= "0" && ch <= "9") {
+      val = ch.charCodeAt(0) - 48;
+    } else if (Object.prototype.hasOwnProperty.call(VIN_TRANSLITERATION, ch)) {
+      val = VIN_TRANSLITERATION[ch];
+    } else {
+      return "";
+    }
+    sum += val * VIN_WEIGHTS[i];
+  }
+  const rem = sum % 11;
+  return rem === 10 ? "X" : String(rem);
+}
+
+function isValidVinCheckDigit(vin17) {
+  const v = String(vin17 || "").toUpperCase();
+  if (v.length !== 17) {
+    return false;
+  }
+  const expected = computeVinCheckDigit(v);
+  return expected !== "" && expected === v.charAt(8);
+}
+
+function findLowercaseLIndices(rawAlnum) {
+  const indices = [];
+  let otherLowerCount = 0;
+  for (let i = 0; i < rawAlnum.length; i++) {
+    const ch = rawAlnum.charAt(i);
+    if (ch === "l") {
+      indices.push(i);
+    } else if (ch >= "a" && ch <= "z") {
+      otherLowerCount++;
+    }
+  }
+  if (indices.length > 0 && otherLowerCount <= 1) {
+    return indices;
+  }
+  return [];
+}
+
+function tryRepairVinByCheckDigit(fixed, lowerLIndices) {
+  if (isValidVinCheckDigit(fixed)) {
+    return fixed;
+  }
+
+  if (Array.isArray(lowerLIndices) && lowerLIndices.length > 0) {
+    const chars = fixed.split("");
+    for (let i = 0; i < lowerLIndices.length; i++) {
+      const idx = lowerLIndices[i];
+      if (idx >= 0 && idx < chars.length) {
+        chars[idx] = "1";
+      }
+    }
+    const lowerLCandidate = chars.join("");
+    if (isValidVinCheckDigit(lowerLCandidate)) {
+      return lowerLCandidate;
+    }
+  }
+
+  // Only attempt conservative single-char OCR swaps at check digit (8) or serial digits (12..16).
+  // Never alter index 11 (plant code), where letters like B are legitimately used by BMW.
+  const checkDigitMap = { S: "5", B: "8", Z: "2", G: "6", D: "0", L: "1", T: "7" };
+  const serialDigitMap = { B: "8", S: "5", Z: "2", G: "6", D: "0", T: "7", L: "1" };
+  const validCandidates = [];
+
+  const ch8 = fixed.charAt(8);
+  if (!/[0-9X]/.test(ch8) && Object.prototype.hasOwnProperty.call(checkDigitMap, ch8)) {
+    const cand = fixed.slice(0, 8) + checkDigitMap[ch8] + fixed.slice(9);
+    if (isValidVinCheckDigit(cand) && validCandidates.indexOf(cand) === -1) {
+      validCandidates.push(cand);
+    }
+  }
+
+  for (let pos = 12; pos <= 16; pos++) {
+    const ch = fixed.charAt(pos);
+    if (Object.prototype.hasOwnProperty.call(serialDigitMap, ch)) {
+      const cand = fixed.slice(0, pos) + serialDigitMap[ch] + fixed.slice(pos + 1);
+      if (isValidVinCheckDigit(cand) && validCandidates.indexOf(cand) === -1) {
+        validCandidates.push(cand);
+      }
+    }
+  }
+
+  if (validCandidates.length === 1) {
+    return validCandidates[0];
+  }
+  return fixed;
+}
+
+function scoreVinCandidate(vin, isLabeled) {
+  if (!vin) {
+    return -1;
+  }
+  if (vin.length === 17) {
+    let score = 100;
+    if (isValidVinCheckDigit(vin)) {
+      score += 100;
+    }
+    if (KNOWN_VIN_PREFIXES.indexOf(vin.slice(0, 3)) !== -1) {
+      score += 60;
+    }
+    if (isLabeled) {
+      score += 40;
+    }
+    if (/[A-HJ-NPR-TV-Y1-9]/.test(vin.charAt(9))) {
+      score += 15;
+    }
+    if (/^[0-9]{5}$/.test(vin.slice(12, 17))) {
+      score += 10;
+    }
+    return score;
+  }
+
+  if (isLabeled && vin.length >= 7 && vin.length < 17) {
+    let score = 25;
+    if (vin.length === 7 && /^[0-9]{5}$/.test(vin.slice(2))) {
+      score += 10;
+    }
+    return score;
+  }
+  return -1;
+}
+
+// clean up a vin candidate and fix common ocr lookalikes (O/Q -> 0, I -> 1, SUX -> 5UX, W8A -> WBA)
 function normalizeVinCandidate(rawToken, allowShort) {
   if (!rawToken) {
     return "";
   }
 
-  const compact = String(rawToken).replace(/[^a-zA-Z0-9]/g, "").toUpperCase();
-  if (compact.length === 0) {
+  const rawAlnum = String(rawToken).replace(/[^a-zA-Z0-9]/g, "");
+  if (rawAlnum.length === 0) {
     return "";
   }
 
+  const compact = rawAlnum.toUpperCase();
   const rawDigitMatches = compact.match(/[0-9]/g);
-  let rawDigitCount = 0;
-  if (rawDigitMatches) {
-    rawDigitCount = rawDigitMatches.length;
-  }
+  const rawDigitCount = rawDigitMatches ? rawDigitMatches.length : 0;
+  const isKnownPrefixLike = KNOWN_VIN_PREFIXES.indexOf(compact.slice(0, 3)) !== -1
+    || /^S(?:UX|YM|UM)/.test(compact)
+    || /^W8[ABSWXY]/.test(compact);
 
-  // iso 3779 vins never use I, O, or Q, so map those ocr mistakes back to digits when digits exist
+  // iso 3779 vins never use I, O, or Q, so map those ocr mistakes back to digits when digits or known prefixes exist
   let fixed = compact;
-  if (rawDigitCount >= 1) {
+  if (rawDigitCount >= 1 || isKnownPrefixLike) {
     fixed = compact.replace(/[OQ]/g, "0").replace(/I/g, "1");
   }
 
-  // fix common leading 5 -> S ocr confusion on bmw usa prefixes (5UX, 5YM, 5UM)
-  if (fixed.length === 17 && rawDigitCount >= 2 && /^S(UX|YM|UM)/.test(fixed)) {
-    fixed = "5" + fixed.slice(1);
+  // fix common bmw/mini/rr prefix ocr confusions at positions 0..2
+  if (fixed.length === 17) {
+    if (/^S(?:UX|YM|UM)/.test(fixed)) {
+      fixed = "5" + fixed.slice(1);
+    } else if (/^W8[ABSWXY]/.test(fixed)) {
+      fixed = "WB" + fixed.slice(2);
+    }
   }
 
   const fixedDigitMatches = fixed.match(/[0-9]/g);
-  let fixedDigitCount = 0;
-  if (fixedDigitMatches) {
-    fixedDigitCount = fixedDigitMatches.length;
-  }
+  const fixedDigitCount = fixedDigitMatches ? fixedDigitMatches.length : 0;
 
   if (fixed.length === 17) {
-    if (/^[A-HJ-NPR-Z0-9]{17}$/.test(fixed) && rawDigitCount >= 1 && fixedDigitCount >= 3) {
-      return fixed;
+    if (/^[A-HJ-NPR-Z0-9]{17}$/.test(fixed) && rawDigitCount >= 1 && fixedDigitCount >= 3 && !/^\d{17}$/.test(fixed)) {
+      return tryRepairVinByCheckDigit(fixed, findLowercaseLIndices(rawAlnum));
     }
     return "";
   }
@@ -1221,7 +1371,43 @@ function normalizeVinCandidate(rawToken, allowShort) {
   return "";
 }
 
-// extract a bmw or rolls-royce (or general 17-char / labeled 7-char) vin from ocr text
+function sliceSpanForExactAlnumCount(spanText, count) {
+  let seen = 0;
+  for (let i = 0; i < spanText.length; i++) {
+    if (/[A-Za-z0-9]/.test(spanText.charAt(i))) {
+      seen++;
+      if (seen === count) {
+        return spanText.slice(0, i + 1);
+      }
+    }
+  }
+  return spanText;
+}
+
+function truncateAtVinStopToken(slice) {
+  const stopMatch = slice.match(VIN_FIELD_STOP_REGEX);
+  if (stopMatch && typeof stopMatch.index === "number") {
+    return slice.slice(0, stopMatch.index);
+  }
+  return slice;
+}
+
+function extractRawChunks(text) {
+  const chunks = [];
+  const regex = /[A-Za-z0-9]+/g;
+  let match = regex.exec(text);
+  while (match !== null) {
+    chunks.push({
+      text: match[0],
+      start: match.index,
+      end: match.index + match[0].length
+    });
+    match = regex.exec(text);
+  }
+  return chunks;
+}
+
+// extract a bmw, mini, rolls-royce, or general 17-char (or labeled 7-char) vin from messy ocr/pasted text
 function extractAndCleanVin(rawText) {
   const result = {
     vin: "",
@@ -1231,87 +1417,162 @@ function extractAndCleanVin(rawText) {
     return result;
   }
 
-  let fallback17 = "";
-  let labeledShort = "";
+  const text = String(rawText);
+  const candidates = [];
+  const seenSpans = {};
 
-  // check explicit vin labels first (supports spaces/hyphens inside vins and 7-char awp short vins)
-  const labeledRegex = /\bvin\s*(?:no\.?|num\.?|number|#)?\s*[:#=\-\u2013\u2014]*\s*([A-Za-z0-9]{3,}(?:[ \t-][A-Za-z0-9]{2,})*)/gi;
-  let labeledMatch = labeledRegex.exec(rawText);
-  while (labeledMatch !== null) {
-    const rawCandidate = labeledMatch[1];
-    const compactCandidate = rawCandidate.replace(/[^a-zA-Z0-9]/g, "");
-    let vinCandidate = rawCandidate;
-    if (compactCandidate.length > 17) {
-      vinCandidate = compactCandidate.slice(0, 17);
+  function addCandidate(rawSpan, cleanedVin, isLabeled, isMessyUnlabeled) {
+    if (!cleanedVin) {
+      return;
     }
-    const clean17 = normalizeVinCandidate(vinCandidate, false);
-    if (clean17 !== "") {
-      result.matchedTokens.push(rawCandidate);
-      const prefix = clean17.slice(0, 3);
-      if (KNOWN_VIN_PREFIXES.indexOf(prefix) !== -1) {
-        result.vin = clean17;
-        return result;
-      }
-      if (fallback17 === "") {
-        fallback17 = clean17;
-      }
-    } else {
-      const cleanShort = normalizeVinCandidate(rawCandidate, true);
-      if (cleanShort !== "" && labeledShort === "") {
-        result.matchedTokens.push(rawCandidate);
-        labeledShort = cleanShort;
-      }
+    if (isMessyUnlabeled && !isValidVinCheckDigit(cleanedVin) && KNOWN_VIN_PREFIXES.indexOf(cleanedVin.slice(0, 3)) === -1) {
+      return;
     }
-    labeledMatch = labeledRegex.exec(rawText);
+    const score = scoreVinCandidate(cleanedVin, isLabeled);
+    if (score < 0) {
+      return;
+    }
+    const trimmedSpan = String(rawSpan || "").trim();
+    if (trimmedSpan && !Object.prototype.hasOwnProperty.call(seenSpans, trimmedSpan)) {
+      seenSpans[trimmedSpan] = true;
+      result.matchedTokens.push(trimmedSpan);
+    }
+    candidates.push({ vin: cleanedVin, score: score, rawSpan: trimmedSpan });
   }
 
-  // scan all standalone 17-character alphanumeric tokens (including ocr I/O/Q mistakes)
+  // Pass 1: explicitly labeled VIN (tolerates stray spaces, colons, dots, and up to 2 line wraps)
+  const labeledRegex = /\b(?:v[ \t.]*i[ \t.]*n\.?|vehicle[ \t]+id(?:entification)?(?:[ \t]*(?:no\.?|num\.?|number|#))?|chassis(?:[ \t]*(?:no\.?|#))?)(?:[ \t]*(?:no\.?|num\.?|number|#))?(?:[ \t:;#=\-\u2013\u2014•]*\r?\n?){1,2}[ \t:;#=\-\u2013\u2014•]*/gi;
+  let labeledMatch = labeledRegex.exec(text);
+  while (labeledMatch !== null) {
+    const startIdx = labeledMatch.index + labeledMatch[0].length;
+    const rawWindow = text.slice(startIdx, startIdx + 70);
+    const boundedWindow = truncateAtVinStopToken(rawWindow);
+    const chunks = extractRawChunks(boundedWindow);
+    let found17ForLabel = false;
+
+    for (let s = 0; s < chunks.length && s <= 2; s++) {
+      let compact = "";
+      let newlineCount = 0;
+      for (let e = s; e < chunks.length; e++) {
+        if (e > s) {
+          const between = boundedWindow.slice(chunks[e - 1].end, chunks[e].start);
+          if (/[^ \t:\-.\r\n]/.test(between)) {
+            break;
+          }
+          newlineCount += (between.match(/\n/g) || []).length;
+          if (newlineCount > 2) {
+            break;
+          }
+        }
+        compact += chunks[e].text;
+        if (compact.length >= 17) {
+          const spanText = boundedWindow.slice(chunks[s].start, chunks[e].end);
+          const trimmedTo17 = sliceSpanForExactAlnumCount(spanText, 17);
+          const clean17 = normalizeVinCandidate(trimmedTo17, false);
+          if (clean17 !== "") {
+            addCandidate(trimmedTo17, clean17, true, false);
+            found17ForLabel = true;
+          }
+          break;
+        }
+      }
+      if (found17ForLabel) {
+        break;
+      }
+    }
+
+    if (!found17ForLabel && chunks.length > 0) {
+      let shortSpan = chunks[0].text;
+      if (chunks[0].text.length < 7 && chunks.length > 1) {
+        const between01 = boundedWindow.slice(chunks[0].end, chunks[1].start);
+        if (!/[^ \t:\-.]/.test(between01) && (chunks[0].text + chunks[1].text).length <= 16) {
+          shortSpan = boundedWindow.slice(chunks[0].start, chunks[1].end);
+        }
+      }
+      const cleanShort = normalizeVinCandidate(shortSpan, true);
+      if (cleanShort !== "") {
+        addCandidate(shortSpan, cleanShort, true, false);
+      }
+    }
+
+    labeledMatch = labeledRegex.exec(text);
+  }
+
+  // Pass 2: resilient scan anchored on known BMW/MINI/RR prefixes (handles spaces, colons, or line breaks)
+  VIN_PREFIX_FLEX_REGEX.lastIndex = 0;
+  let prefixMatch = VIN_PREFIX_FLEX_REGEX.exec(text);
+  while (prefixMatch !== null) {
+    const rawSpan = truncateAtVinStopToken(prefixMatch[1]);
+    const compactSpan = rawSpan.replace(/[^A-Za-z0-9]/g, "");
+    if (compactSpan.length >= 17) {
+      const trimmedSpan = sliceSpanForExactAlnumCount(rawSpan, 17);
+      const newlineCount = (trimmedSpan.match(/\n/g) || []).length;
+      if (newlineCount <= 2) {
+        const cleanedPrefixVin = normalizeVinCandidate(trimmedSpan, false);
+        if (cleanedPrefixVin !== "" && KNOWN_VIN_PREFIXES.indexOf(cleanedPrefixVin.slice(0, 3)) !== -1) {
+          addCandidate(trimmedSpan, cleanedPrefixVin, false, false);
+        }
+      }
+    }
+    prefixMatch = VIN_PREFIX_FLEX_REGEX.exec(text);
+  }
+
+  // Pass 3: contiguous standalone 17-character alphanumeric tokens
   const tokenRegex = /\b([A-Za-z0-9]{17})\b/g;
-  let tokenMatch = tokenRegex.exec(rawText);
+  let tokenMatch = tokenRegex.exec(text);
   while (tokenMatch !== null) {
     const rawToken = tokenMatch[1];
     const cleaned = normalizeVinCandidate(rawToken, false);
     if (cleaned !== "") {
-      result.matchedTokens.push(rawToken);
-      const prefix = cleaned.slice(0, 3);
-      if (KNOWN_VIN_PREFIXES.indexOf(prefix) !== -1) {
-        result.vin = cleaned;
-        return result;
-      }
-      if (fallback17 === "") {
-        fallback17 = cleaned;
-      }
+      addCandidate(rawToken, cleaned, false, false);
     }
-    tokenMatch = tokenRegex.exec(rawText);
+    tokenMatch = tokenRegex.exec(text);
   }
 
-  // resilient scan anchored on known bmw/mini/rolls-royce prefixes when ocr glues icons or inserts stray spaces
-  const prefixScanRegex = /(?:WBA|WBS|WBY|WBW|WBX|WMW|WMZ|5UX|5YM|5UM|3MW|3MF|4US|SCA|SBA|SCB|SLA|SUX|SYM|SUM)[A-Za-z0-9 \t-]{14,22}/gi;
-  let prefixMatch = prefixScanRegex.exec(rawText);
-  while (prefixMatch !== null) {
-    const rawSpan = prefixMatch[0];
-    const compactSpan = rawSpan.replace(/[^A-Za-z0-9]/g, "");
-    if (compactSpan.length >= 17) {
-      const slice17 = compactSpan.slice(0, 17);
-      const cleanedPrefixVin = normalizeVinCandidate(slice17, false);
-      if (cleanedPrefixVin !== "" && KNOWN_VIN_PREFIXES.indexOf(cleanedPrefixVin.slice(0, 3)) !== -1) {
-        result.matchedTokens.push(rawSpan);
-        result.vin = cleanedPrefixVin;
-        return result;
+  // Pass 4: unlabeled messy/spaced/colon-broken generic 17-char VINs (must pass check digit or known WMI)
+  const lines = text.split("\n");
+  for (let i = 0; i < lines.length; i++) {
+    const windows = [lines[i]];
+    if (i + 1 < lines.length) {
+      windows.push(lines[i] + "\n" + lines[i + 1]);
+    }
+    for (let w = 0; w < windows.length; w++) {
+      const winText = windows[w];
+      const chunks = extractRawChunks(winText);
+      for (let s = 0; s < chunks.length; s++) {
+        let compact = "";
+        for (let e = s; e < chunks.length; e++) {
+          if (e > s) {
+            const between = winText.slice(chunks[e - 1].end, chunks[e].start);
+            if (!/^[ \t:\-.\n]+$/.test(between) || between.length > 5) {
+              break;
+            }
+          }
+          compact += chunks[e].text;
+          if (compact.length === 17) {
+            const spanText = winText.slice(chunks[s].start, chunks[e].end);
+            const cleaned = normalizeVinCandidate(spanText, false);
+            if (cleaned !== "") {
+              addCandidate(spanText, cleaned, false, true);
+            }
+            break;
+          }
+          if (compact.length > 17) {
+            break;
+          }
+        }
       }
     }
-    prefixMatch = prefixScanRegex.exec(rawText);
   }
 
-  if (fallback17 !== "") {
-    result.vin = fallback17;
+  if (candidates.length === 0) {
     return result;
   }
 
-  if (labeledShort !== "") {
-    result.vin = labeledShort;
-  }
-
+  candidates.sort(function (a, b) {
+    return b.score - a.score;
+  });
+  result.vin = candidates[0].vin;
   return result;
 }
 
