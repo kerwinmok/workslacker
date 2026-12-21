@@ -1609,12 +1609,12 @@ function cleanCustomerNumberToken(rawToken, allowOcrDigitFixes) {
 
 // verify a candidate customer # isn't a standalone 4-digit car model year unless explicitly wrapped or labeled
 function isAcceptableCustomerNumber(rawWithWrapper, explicitContext) {
-  const cleaned = cleanCustomerNumberToken(rawWithWrapper, Boolean(explicitContext));
+  const hasMarker = /[#(\[\]]/.test(String(rawWithWrapper));
+  const cleaned = cleanCustomerNumberToken(rawWithWrapper, Boolean(explicitContext || hasMarker));
   if (cleaned === "") {
     return false;
   }
 
-  const hasMarker = /[#(\[\]]/.test(String(rawWithWrapper));
   if (!explicitContext && !hasMarker && /^\d{4}$/.test(cleaned)) {
     const yearNum = parseInt(cleaned, 10);
     if (yearNum >= 1990 && yearNum <= 2035) {
@@ -1678,13 +1678,18 @@ function splitNameAndCustomerNumber(rawInput) {
   }
 
   const text = rawInput.replace(/\s+/g, " ").trim();
+  const markedTokenSource = "(?:\\([^()]+\\)|\\[[^\\[\\]]+\\]|#[ \\t]*[0-9OoQqIil|]+(?:[ \\t:\\-\\u2010-\\u2015\\u2212]+[0-9OoQqIil|]+)*)";
+  const plainTokenSource = "\\d+(?:[ \\t:\\-\\u2010-\\u2015\\u2212]+\\d+|\\-\\d+)*";
+  const tokenSource = "(?:" + markedTokenSource + "|" + plainTokenSource + ")";
 
-  // case 1: trailing customer # (e.g. "John Smith (4829)", "Jane Doe : : [48-2910]", "Jane Doe (482 910)", "SMITH, JOHN - 12345678")
-  const trailingMatch = text.match(/^(.*?[A-Za-z])[,\s:\-\u2013\u2014]*([#(\[]*\s*\d+(?:[ \t:\-\u2013\u2014]+\d+|\-\d+)*\s*[)\]]*)$/);
+  // case 1: trailing customer # (e.g. "John Smith (4829)", "Jane Doe : : [48-2910]", "Jane Doe (482 91l)", "SMITH, JOHN - 12345678")
+  const trailingRegex = new RegExp("^(.*?[A-Za-z])[,\\s:\\-\\u2013\\u2014]*(" + tokenSource + ")$");
+  const trailingMatch = text.match(trailingRegex);
   if (trailingMatch) {
     const candidateName = trailingMatch[1];
     const rawNum = trailingMatch[2];
-    const cleanNum = cleanCustomerNumberToken(rawNum, false);
+    const hasMarker = /[#(\[\]]/.test(rawNum);
+    const cleanNum = cleanCustomerNumberToken(rawNum, hasMarker);
     if (/[A-Za-z]{2}/.test(candidateName) && !isNonCustomerNameText(candidateName) && isAcceptableCustomerNumber(rawNum, false)) {
       result.name = normalizeCustomerName(candidateName);
       result.customerNumber = cleanNum;
@@ -1692,12 +1697,14 @@ function splitNameAndCustomerNumber(rawInput) {
     }
   }
 
-  // case 2: leading customer # (e.g. "#9821 Alex Brown", "(482910) John Smith", "[48-2910] : - Jane Doe")
-  const leadingMatch = text.match(/^([#(\[]*\s*\d+(?:[\-\u2013\u2014]\d+)*\s*[)\]]*)[,\s:\-\u2013\u2014]+([A-Za-z][A-Za-z\s.,'-]+)$/);
+  // case 2: leading customer # (e.g. "#9821 Alex Brown", "(48291O) John Smith", "[48-2910] : - Jane Doe")
+  const leadingRegex = new RegExp("^(" + tokenSource + ")[,\\s:\\-\\u2013\\u2014]+([A-Za-z][A-Za-z\\s.,'-]+)$");
+  const leadingMatch = text.match(leadingRegex);
   if (leadingMatch) {
     const rawNum = leadingMatch[1];
     const candidateName = leadingMatch[2];
-    const cleanNum = cleanCustomerNumberToken(rawNum, false);
+    const hasMarker = /[#(\[\]]/.test(rawNum);
+    const cleanNum = cleanCustomerNumberToken(rawNum, hasMarker);
     if (/[A-Za-z]{2}/.test(candidateName) && !isNonCustomerNameText(candidateName) && isAcceptableCustomerNumber(rawNum, false)) {
       result.name = normalizeCustomerName(candidateName);
       result.customerNumber = cleanNum;
@@ -1705,12 +1712,14 @@ function splitNameAndCustomerNumber(rawInput) {
     }
   }
 
-  // case 3: inline "Name [482910] | Active" with extra ocr columns/labels afterward on the same line
-  const inlineMatch = text.match(/^([A-Za-z][A-Za-z\s.,'-]{1,40}?)(?:[,\s:\-\u2013\u2014]+|(?=[#(\[]))([#(\[]*\s*\d+(?:[ \t:\-\u2013\u2014]+\d+|\-\d+)*\s*[)\]]*)(?=$|[\s|;,:])/);
+  // case 3: inline "Name [482910] | Active" with extra ocr columns/labels afterward; never match unclosed brackets
+  const inlineRegex = new RegExp("^([A-Za-z][A-Za-z\\s.,'-]{1,40}?)(?:[,\\s:\\-\\u2013\\u2014]+|(?=[#(\\[]))(" + tokenSource + ")(?=$|[\\s|;,:])");
+  const inlineMatch = text.match(inlineRegex);
   if (inlineMatch) {
     const candidateName = inlineMatch[1];
     const rawNum = inlineMatch[2];
-    const cleanNum = cleanCustomerNumberToken(rawNum, false);
+    const hasMarker = /[#(\[\]]/.test(rawNum);
+    const cleanNum = cleanCustomerNumberToken(rawNum, hasMarker);
     if (/[A-Za-z]{2}/.test(candidateName) && !isNonCustomerNameText(candidateName) && isAcceptableCustomerNumber(rawNum, false)) {
       result.name = normalizeCustomerName(candidateName);
       result.customerNumber = cleanNum;
