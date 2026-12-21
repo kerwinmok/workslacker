@@ -156,8 +156,8 @@ function normalizeLoadedTemplates(list) {
 // shared vin prefixes (bmw, mini, and rolls-royce) and text parsing regexes
 const KNOWN_VIN_PREFIXES = ["WBA", "WBS", "WBY", "WBW", "WBX", "WMW", "WMZ", "5UX", "5YM", "5UM", "3MW", "3MF", "4US", "SCA", "SBA", "SCB", "SLA"];
 const NON_NAME_WORD_REGEX = /\b(ave|avenue|st|street|rd|road|blvd|drive|dr|hwy|suite|unit|apt|bmw|rolls|royce|ghost|phantom|cullinan|spectre|wraith|dawn|mini|cooper|countryman|clubman|paceman|jcw|hardtop|convertible|aceman|tekion|awp|customer|client|odometer|mileage|km|mi|status|active|inactive|pending|service|appointment|advisor|vin|ro|repair|order|year|model|vehicle|plate|license|invoiced|drop|off|dropoff|loaner|tech|assigned|notes|tag|notify|again|cancel|reschedule|edit|upcoming|last|visit|email|phone|door|sedan|coupe|suv|gran|touring|xdrive|sdrive|electric|hybrid|waiter|shuttle|valet)\b/i;
-const PHONE_EXTRACT_REGEX = /(?:^|[^0-9A-Za-z])((?:\+?1[-.\s\u2013\u2014]*)?[\[(]?[2-9][0-9]{2}[\])]?[-.\s\u2013\u2014]*[0-9]{3}[-.\s\u2013\u2014]*[0-9]{4})(?![0-9])/;
-const PHONE_SCRUB_REGEX = /(^|[^0-9A-Za-z])(?:\+?1[-.\s\u2013\u2014]*)?[\[(]?[2-9][0-9]{2}[\])]?[-.\s\u2013\u2014]*[0-9]{3}[-.\s\u2013\u2014]*[0-9]{4}(?![0-9])/g;
+const PHONE_EXTRACT_REGEX = /(?:^|[^0-9A-Za-z])((?:\+?1[-.:\s\u2013\u2014]*)?[\[(]?[2-9][0-9]{2}[\])]?[-.:\s\u2013\u2014]*[0-9]{3}[-.:\s\u2013\u2014]*[0-9]{4})(?![0-9])/;
+const PHONE_SCRUB_REGEX = /(^|[^0-9A-Za-z])(?:\+?1[-.:\s\u2013\u2014]*)?[\[(]?[2-9][0-9]{2}[\])]?[-.:\s\u2013\u2014]*[0-9]{3}[-.:\s\u2013\u2014]*[0-9]{4}(?![0-9])/g;
 
 // keeps track of what i currently have selected on the screen
 const appState = {
@@ -1568,9 +1568,10 @@ function scrubNonCustomerText(rawText, matchedVinTokens) {
     .replace(/\S+@\S+\.\S+/g, " ")
     .replace(/\b[A-HJ-NPR-Z0-9]{17}\b/gi, " ")
     .replace(PHONE_SCRUB_REGEX, "$1 ")
-    .replace(/\bRO\s*#?\s*[:#=\-\u2013\u2014]*\s*\d[\d\-]*\b/gi, " ")
-    .replace(/\bRepair\s+Order\s*#?\s*[:#=\-\u2013\u2014]*\s*\d[\d\-]*\b/gi, " ")
-    .replace(/\bTag\s*#?\s*[:#=\-\u2013\u2014]*\s*\d[\d\-]*\b/gi, " ")
+    .replace(/\bRO(?:[ \t:;#=\-\u2013\u2014]|\r?\n(?=[\s:;#=\-\u2013\u2014]*\d))*[ \t:;#=\-\u2013\u2014]*\d[\d\-]*/gi, " ")
+    .replace(/\bRepair\s+Order(?:[ \t:;#=\-\u2013\u2014]|\r?\n(?=[\s:;#=\-\u2013\u2014]*\d))*[ \t:;#=\-\u2013\u2014]*\d[\d\-]*/gi, " ")
+    .replace(/\bTag(?:[ \t:;#=\-\u2013\u2014]|\r?\n(?=[\s:;#=\-\u2013\u2014]*\d))*[ \t:;#=\-\u2013\u2014]*\d[\d\-]*/gi, " ")
+    .replace(/\bStock(?:\s*(?:no\.?|num\.?|number|#))?[ \t:;#=\-\u2013\u2014]+[A-Za-z0-9\-]*\d[A-Za-z0-9\-]*/gi, " ")
     .replace(/\b[A-Z]{1,4}[-\u2013\u2014]\d{3,8}\b/g, " ")
     .replace(/\b\d{1,3}(?:,\d{3})+\s*(?:km|mi|miles)?\b/gi, " ")
     .replace(/\b\d+\s*(?:km|mi|miles)\b/gi, " ")
@@ -1580,8 +1581,14 @@ function scrubNonCustomerText(rawText, matchedVinTokens) {
   if (Array.isArray(matchedVinTokens)) {
     for (let v = 0; v < matchedVinTokens.length; v++) {
       const rawVinToken = matchedVinTokens[v];
-      if (rawVinToken) {
-        scrubbed = scrubbed.split(rawVinToken).join(" ");
+      if (!rawVinToken) {
+        continue;
+      }
+      scrubbed = scrubbed.split(rawVinToken).join(" ");
+      const compactVin = String(rawVinToken).replace(/[^A-Za-z0-9]/g, "");
+      if (compactVin.length >= 7 && compactVin.length <= 24) {
+        const flexiblePattern = compactVin.split("").map(escapeRegExp).join("[\\s:\\-.\u2013\u2014]*");
+        scrubbed = scrubbed.replace(new RegExp(flexiblePattern, "gi"), " ");
       }
     }
   }
@@ -2236,13 +2243,19 @@ function extractStructuredTextFromOcrData(data) {
 
 function cleanOcrText(rawText) {
   return String(rawText || "")
-    .replace(/[\u200B-\u200D\uFEFF]/g, "")
-    .replace(/\u00a0/g, " ")
+    .replace(/\r\n?/g, "\n")
+    .replace(/[\uFF01-\uFF5E]/g, function (ch) {
+      return String.fromCharCode(ch.charCodeAt(0) - 0xFEE0);
+    })
+    .replace(/[\u2010-\u2015\u2212]/g, "-")
+    .replace(/[\u200B-\u200F\u202A-\u202E\u2060\uFEFF\u00AD\uFFFD\x00-\x08\x0B\x0C\x0E-\x1F\x7F]/g, "")
+    .replace(/[\u00A0\u1680\u2000-\u200A\u202F\u205F\u3000]/g, " ")
     .replace(/@{2,}/g, " ")
     .replace(/(^|[\s|])@(?=$|[\s|])/gm, "$1")
+    .replace(/(?:[ \t]*:[ \t]*){2,}/g, ": ")
     .replace(/[ \t]+/g, " ")
     .replace(/[ \t]*\|[ \t]*/g, " | ")
-    .replace(/^[\s|•]+|[\s|•]+$/gm, "")
+    .replace(/^[ \t:;•|]+|[ \t:;•|]+$/gm, "")
     .replace(/\n{3,}/g, "\n\n")
     .trim();
 }
