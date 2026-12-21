@@ -441,11 +441,22 @@ test("estimateSkewAngleDegrees returns 0 for straight text and detects a 3-degre
 
   parser.context.__straight = makeSyntheticText(0);
   parser.context.__tilted = makeSyntheticText(3);
+  const shadowed = new Float32Array(parser.context.__tilted);
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) {
+      const shade = 0.55 + 0.45 * (x / (w - 1));
+      shadowed[y * w + x] = shadowed[y * w + x] * shade;
+    }
+  }
+  parser.context.__shadowed = shadowed;
+
   const straightAngle = vm.runInContext("estimateSkewAngleDegrees(__straight, 180, 100)", parser.context);
   const tiltedAngle = vm.runInContext("estimateSkewAngleDegrees(__tilted, 180, 100)", parser.context);
+  const shadowedAngle = vm.runInContext("estimateSkewAngleDegrees(__shadowed, 180, 100)", parser.context);
 
   assert.equal(straightAngle, 0);
   assert.ok(tiltedAngle >= 2 && tiltedAngle <= 4, "expected skew near +3 deg, got " + tiltedAngle);
+  assert.ok(shadowedAngle >= 2 && shadowedAngle <= 4, "expected shadowed skew near +3 deg, got " + shadowedAngle);
 });
 
 test("runScreenshotOcr runs DPI/whitelist passes, adaptive binarized pass, and dictionary-off recovery", async function () {

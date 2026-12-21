@@ -2442,8 +2442,8 @@ function adaptiveThresholdBradleyRoth(gray, width, height, windowRadius, tPercen
   const radius = typeof windowRadius === "number" && windowRadius >= 1
     ? Math.round(windowRadius)
     : Math.max(8, Math.round(Math.min(width, height) * 0.03));
-  const t = typeof tPercent === "number" ? tPercent : 0.10;
-  const minLocalDrop = 10;
+  const t = typeof tPercent === "number" ? tPercent : 0.12;
+  const minLocalDrop = 14;
 
   const stride = width + 1;
   const integral = new Float64Array(stride * (height + 1));
@@ -2485,32 +2485,39 @@ function estimateSkewAngleDegrees(gray, width, height) {
     return 0;
   }
 
-  const maxDim = 240;
+  const maxDim = 320;
   const dsScale = Math.min(1, maxDim / Math.max(width, height));
   const dw = Math.max(20, Math.round(width * dsScale));
   const dh = Math.max(12, Math.round(height * dsScale));
   const ds = new Float32Array(dw * dh);
 
-  let sum = 0;
   for (let y = 0; y < dh; y++) {
-    const sy = Math.min(height - 1, Math.floor(y / dsScale));
+    const sy0 = Math.floor(y / dsScale);
+    const sy1 = Math.min(height, Math.max(sy0 + 1, Math.floor((y + 1) / dsScale)));
     for (let x = 0; x < dw; x++) {
-      const sx = Math.min(width - 1, Math.floor(x / dsScale));
-      const v = gray[sy * width + sx];
-      ds[y * dw + x] = v;
-      sum += v;
+      const sx0 = Math.floor(x / dsScale);
+      const sx1 = Math.min(width, Math.max(sx0 + 1, Math.floor((x + 1) / dsScale)));
+      let sum = 0;
+      let count = 0;
+      for (let sy = sy0; sy < sy1; sy++) {
+        const rowOff = sy * width;
+        for (let sx = sx0; sx < sx1; sx++) {
+          sum += gray[rowOff + sx];
+          count++;
+        }
+      }
+      ds[y * dw + x] = sum / count;
     }
   }
-  const mean = sum / (dw * dh);
+
+  const localRad = Math.max(4, Math.round(Math.min(dw, dh) * 0.08));
+  const bin = adaptiveThresholdBradleyRoth(ds, dw, dh, localRad, 0.12);
   const inkX = [];
   const inkY = [];
   for (let y = 1; y < dh - 1; y++) {
     const row = y * dw;
     for (let x = 1; x < dw - 1; x++) {
-      const v = ds[row + x];
-      const gx = Math.abs(ds[row + x + 1] - ds[row + x - 1]);
-      const gy = Math.abs(ds[row + dw + x] - ds[row - dw + x]);
-      if (v < mean - 22 || gx + gy > 42) {
+      if (bin[row + x] === 0) {
         inkX.push(x - dw * 0.5);
         inkY.push(y - dh * 0.5);
       }
@@ -2709,7 +2716,7 @@ function preprocessImageForOcr(dataUrl) {
           }
         }
 
-        const binarized = adaptiveThresholdBradleyRoth(stretched, scaledW, scaledH);
+        const binarized = adaptiveThresholdBradleyRoth(despeckled, scaledW, scaledH);
         binCanvas = document.createElement("canvas");
         binCanvas.width = scaledW;
         binCanvas.height = scaledH;
