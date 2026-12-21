@@ -1576,17 +1576,24 @@ function extractAndCleanVin(rawText) {
   return result;
 }
 
-// normalize a variable-length customer # token (2-7 digits, preserves internal dashes, strips #, brackets, spaces)
-function cleanCustomerNumberToken(rawToken) {
+// normalize a variable-length customer # token (2-7 digits, preserves internal dashes, strips #, brackets, spaces, stray colons)
+function cleanCustomerNumberToken(rawToken, allowOcrDigitFixes) {
   if (!rawToken) {
     return "";
   }
 
   let cleaned = String(rawToken)
     .replace(/[#\s()[\],.:]+/g, "")
-    .replace(/[\u2013\u2014]+/g, "-")
+    .replace(/[\u2010-\u2015\u2212]+/g, "-")
     .replace(/-+/g, "-")
     .replace(/^-+|-+$/g, "");
+
+  if (allowOcrDigitFixes) {
+    const rawDigits = cleaned.match(/[0-9]/g);
+    if (rawDigits && rawDigits.length >= 2 && /^[0-9OoQqIil|\-]+$/.test(cleaned)) {
+      cleaned = cleaned.replace(/[OoQq]/g, "0").replace(/[Iil|]/g, "1");
+    }
+  }
 
   if (!/^[0-9]+(?:-[0-9]+)*$/.test(cleaned)) {
     return "";
@@ -1602,7 +1609,7 @@ function cleanCustomerNumberToken(rawToken) {
 
 // verify a candidate customer # isn't a standalone 4-digit car model year unless explicitly wrapped or labeled
 function isAcceptableCustomerNumber(rawWithWrapper, explicitContext) {
-  const cleaned = cleanCustomerNumberToken(rawWithWrapper);
+  const cleaned = cleanCustomerNumberToken(rawWithWrapper, Boolean(explicitContext));
   if (cleaned === "") {
     return false;
   }
@@ -1660,7 +1667,7 @@ function normalizeCustomerName(rawName) {
   return cleaned;
 }
 
-// separate a variable-length customer number (with optional dashes, brackets, or #) attached to the customer's name
+// separate a variable-length customer number (with optional dashes, brackets, colons, spaces, or #) attached to the customer's name
 function splitNameAndCustomerNumber(rawInput) {
   const result = {
     name: "",
@@ -1672,12 +1679,12 @@ function splitNameAndCustomerNumber(rawInput) {
 
   const text = rawInput.replace(/\s+/g, " ").trim();
 
-  // case 1: trailing customer # (e.g. "John Smith (4829)", "Jane Doe [48-2910]", "SMITH, JOHN - 12345678", "John Smith482910")
-  const trailingMatch = text.match(/^(.*?[A-Za-z])[,\s:\-\u2013\u2014]*([#(\[]*\s*\d+(?:[\-\u2013\u2014]\d+)*\s*[)\]]*)$/);
+  // case 1: trailing customer # (e.g. "John Smith (4829)", "Jane Doe : : [48-2910]", "Jane Doe (482 910)", "SMITH, JOHN - 12345678")
+  const trailingMatch = text.match(/^(.*?[A-Za-z])[,\s:\-\u2013\u2014]*([#(\[]*\s*\d+(?:[ \t:\-\u2013\u2014]+\d+|\-\d+)*\s*[)\]]*)$/);
   if (trailingMatch) {
     const candidateName = trailingMatch[1];
     const rawNum = trailingMatch[2];
-    const cleanNum = cleanCustomerNumberToken(rawNum);
+    const cleanNum = cleanCustomerNumberToken(rawNum, false);
     if (/[A-Za-z]{2}/.test(candidateName) && !isNonCustomerNameText(candidateName) && isAcceptableCustomerNumber(rawNum, false)) {
       result.name = normalizeCustomerName(candidateName);
       result.customerNumber = cleanNum;
@@ -1685,12 +1692,12 @@ function splitNameAndCustomerNumber(rawInput) {
     }
   }
 
-  // case 2: leading customer # (e.g. "#9821 Alex Brown", "(482910) John Smith", "[48-2910] - Jane Doe")
+  // case 2: leading customer # (e.g. "#9821 Alex Brown", "(482910) John Smith", "[48-2910] : - Jane Doe")
   const leadingMatch = text.match(/^([#(\[]*\s*\d+(?:[\-\u2013\u2014]\d+)*\s*[)\]]*)[,\s:\-\u2013\u2014]+([A-Za-z][A-Za-z\s.,'-]+)$/);
   if (leadingMatch) {
     const rawNum = leadingMatch[1];
     const candidateName = leadingMatch[2];
-    const cleanNum = cleanCustomerNumberToken(rawNum);
+    const cleanNum = cleanCustomerNumberToken(rawNum, false);
     if (/[A-Za-z]{2}/.test(candidateName) && !isNonCustomerNameText(candidateName) && isAcceptableCustomerNumber(rawNum, false)) {
       result.name = normalizeCustomerName(candidateName);
       result.customerNumber = cleanNum;
@@ -1699,11 +1706,11 @@ function splitNameAndCustomerNumber(rawInput) {
   }
 
   // case 3: inline "Name [482910] | Active" with extra ocr columns/labels afterward on the same line
-  const inlineMatch = text.match(/^([A-Za-z][A-Za-z\s.,'-]{1,40}?)(?:[,\s:\-\u2013\u2014]+|(?=[#(\[]))([#(\[]*\s*\d+(?:[\-\u2013\u2014]\d+)*\s*[)\]]*)(?=$|[\s|;,:])/);
+  const inlineMatch = text.match(/^([A-Za-z][A-Za-z\s.,'-]{1,40}?)(?:[,\s:\-\u2013\u2014]+|(?=[#(\[]))([#(\[]*\s*\d+(?:[ \t:\-\u2013\u2014]+\d+|\-\d+)*\s*[)\]]*)(?=$|[\s|;,:])/);
   if (inlineMatch) {
     const candidateName = inlineMatch[1];
     const rawNum = inlineMatch[2];
-    const cleanNum = cleanCustomerNumberToken(rawNum);
+    const cleanNum = cleanCustomerNumberToken(rawNum, false);
     if (/[A-Za-z]{2}/.test(candidateName) && !isNonCustomerNameText(candidateName) && isAcceptableCustomerNumber(rawNum, false)) {
       result.name = normalizeCustomerName(candidateName);
       result.customerNumber = cleanNum;
@@ -1961,6 +1968,45 @@ function findBestUnlabeledCustomerNumber(rawText, customerName) {
   return "";
 }
 
+// extract customer # after an explicit label, tolerating arbitrary spaces, colons, up to 2 line wraps, and OCR digit lookalikes
+function extractLabeledCustomerNumber(scrubbedText) {
+  const text = String(scrubbedText || "");
+  const labelRegex = /\b(?:customer|cust\.?|account|acct\.?|client|member)(?:[ \t:.\-]*\r?\n?[ \t:.\-]*)?(?:id|no\.?|num\.?|number|#)(?=$|[\s:;#=\-\u2010-\u2015\u2212•(0-9\[])/gi;
+  const sepRegex = /^(?:[ \t:;#=\-\u2010-\u2015\u2212•]*\r?\n?){1,2}[ \t:;#=\-\u2010-\u2015\u2212•]*/;
+  const valueRegex = /^([#(\[]*[ \t]*[0-9OoQqIil|]+(?:[ \t:\-\u2010-\u2015\u2212]+[ \t]*[0-9OoQqIil|]+)*[ \t]*[)\]]*)/;
+  const phoneStartRegex = /^(?:\+?1[-.:\s\u2010-\u2015]*)?[\[(]?[2-9][0-9]{2}[\])]?[-.:\s\u2010-\u2015]*[0-9]{3}[-.:\s\u2010-\u2015]*[0-9]{4}\b/;
+  const timeTokenRegex = /^[0-9]{1,2}:[0-9]{2}[ \t]*(?:AM|PM)?$/i;
+
+  let match = labelRegex.exec(text);
+  while (match !== null) {
+    const afterLabel = text.slice(match.index + match[0].length);
+    const sepMatch = afterLabel.match(sepRegex);
+    const sepLen = sepMatch ? sepMatch[0].length : 0;
+    const remainder = afterLabel.slice(sepLen);
+    const lineEnd = remainder.search(/[\r\n|;]/);
+    const valueLine = (lineEnd === -1 ? remainder : remainder.slice(0, lineEnd)).trim();
+
+    if (valueLine !== "" && !phoneStartRegex.test(valueLine)) {
+      const valueMatch = valueLine.match(valueRegex);
+      if (valueMatch) {
+        const rawCandidate = valueMatch[1];
+        if (!timeTokenRegex.test(rawCandidate.trim())) {
+          const rawDigitsOnly = rawCandidate.replace(/[^0-9]/g, "");
+          if (rawDigitsOnly.length <= 7 && isAcceptableCustomerNumber(rawCandidate, true)) {
+            const cleaned = cleanCustomerNumberToken(rawCandidate, true);
+            if (cleaned !== "") {
+              return cleaned;
+            }
+          }
+        }
+      }
+    }
+
+    match = labelRegex.exec(text);
+  }
+  return "";
+}
+
 // pull out the vin, phone, customer #, and name from ocr or pasted tekion text
 function parseTekionOrAwpText(rawText, options) {
   rawText = cleanOcrText(rawText);
@@ -2013,31 +2059,33 @@ function parseTekionOrAwpText(rawText, options) {
 
   const scrubbedText = scrubNonCustomerText(rawText, vinInfo.matchedTokens);
 
-  // look for explicit customer number label (allows 2-7 digits, brackets, hyphens, #)
-  const custNumRegex = /(?:customer\s*(?:id|no\.?|num\.?|number|#)|cust\s*(?:id|no\.?|num\.?|number|#)|account\s*(?:id|no\.?|num\.?|number|#)|client\s*(?:id|no\.?|#))[ \t]*[:#=\-\u2013\u2014]*[ \t]*([#(\[]*[ \t]*\d+(?:[\-\u2013\u2014]\d+)*[ \t]*[)\]]*)/i;
-  const custNumMatch = scrubbedText.match(custNumRegex);
-  if (custNumMatch && isAcceptableCustomerNumber(custNumMatch[1], true)) {
-    foundCustNum = cleanCustomerNumberToken(custNumMatch[1]);
-  }
+  // look for explicit customer number label (allows 2-7 digits, brackets, hyphens, #, stray spaces/colons, line breaks, OCR digit fixes)
+  foundCustNum = extractLabeledCustomerNumber(scrubbedText);
 
   // check labeled customer name first and split out any attached variable-length customer #
-  const nameRegex = /(?:customer\s*name|client\s*name|(?:customer|client)(?!\s*(?:id|no|num|number|#))|name)[ \t]*[:#-]+[ \t]*([^\r\n]+)/i;
-  const nameMatch = scrubbedText.match(nameRegex);
-  if (nameMatch) {
+  const nameRegex = /\b(?:customer[ \t]*name|client[ \t]*name|(?:customer|client)(?![ \t:.\-\r\n]*(?:id|no\.?|num\.?|number|#))|name)(?:(?:[ \t]*[:#\-][ \t]*)+(?:\r?\n[ \t]*)?|\r?\n[ \t]*)([^\r\n]+)/gi;
+  let nameMatch = nameRegex.exec(scrubbedText);
+  while (nameMatch !== null) {
     const cleanedLabeledLine = nameMatch[1]
       .split("|")[0]
       .replace(/\s+(?:Vehicle|Phone|Email|VIN|Last\s+Visit|Appointment|Upcoming|Notify|Cancel|Edit|RO\s*#|Tag\s*#)\b.*/i, "")
       .replace(/\s*\([^0-9)]{0,5}\)\s*$/g, "")
       .replace(/\s*[^\w)\]]+\s*$/, "")
       .trim();
-    const splitLabeled = splitNameAndCustomerNumber(cleanedLabeledLine);
-    const cleanedLabeledName = stripLeadingAvatarInitials(splitLabeled.name);
-    if (cleanedLabeledName !== "" && !isNonCustomerNameText(cleanedLabeledName)) {
-      foundName = cleanedLabeledName;
+    if (!/^(?:customer|cust\.?|client|account|acct\.?|phone|tel|cell|vin|ro|repair|tag|email|advisor|vehicle|model|year)\b/i.test(cleanedLabeledLine)) {
+      const splitLabeled = splitNameAndCustomerNumber(cleanedLabeledLine);
+      const cleanedLabeledName = stripLeadingAvatarInitials(splitLabeled.name);
+      if (cleanedLabeledName !== "" && !isNonCustomerNameText(cleanedLabeledName)) {
+        foundName = cleanedLabeledName;
+      }
+      if (splitLabeled.customerNumber !== "" && foundCustNum === "") {
+        foundCustNum = splitLabeled.customerNumber;
+      }
+      if (foundName !== "") {
+        break;
+      }
     }
-    if (splitLabeled.customerNumber !== "" && foundCustNum === "") {
-      foundCustNum = splitLabeled.customerNumber;
-    }
+    nameMatch = nameRegex.exec(scrubbedText);
   }
 
   // fallback: scan lines/columns for tekion/awp header format like "John Smith (4829)" or "SMITH, JOHN [48-2910]"
