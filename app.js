@@ -1706,13 +1706,39 @@ function isAcceptableCustomerNumber(rawWithWrapper, explicitContext) {
 }
 
 // reject vehicle labels, street addresses, and crm column headers mistaken for a customer name
-function isNonCustomerNameText(text) {
-  return NON_NAME_WORD_REGEX.test(text);
+function isNonCustomerNameText(text, options) {
+  const value = String(text || "").trim();
+  if (NON_NAME_WORD_REGEX.test(value)) {
+    return true;
+  }
+  if (options && options.isLabeled) {
+    return false;
+  }
+  return FIELD_LABEL_WORD_REGEX.test(value)
+    || VEHICLE_PHRASE_REGEX.test(value)
+    || AMBIGUOUS_SINGLE_WORD_REGEX.test(value)
+    || TRAILING_STREET_WORD_REGEX.test(value);
+}
+
+// spot street, unit, and postal code lines so a house number is never read as a customer #
+function isAddressText(text) {
+  const value = String(text || "");
+  return CITY_PROVINCE_REGEX.test(value)
+    || UNIT_OR_POSTAL_REGEX.test(value)
+    || NUMBERED_STREET_REGEX.test(value)
+    || (FULL_STREET_WORD_REGEX.test(value) && /\d/.test(value));
+}
+
+// capitalize each part of hyphenated and apostrophe names (MARY-ANNE -> Mary-Anne, O'CONNOR -> O'Connor)
+function titleCaseNameWord(word) {
+  return word.toLowerCase().replace(/(^|[-'.])([a-z])(?=([a-z]?))/g, function (match, lead, letter, next) {
+    return lead === "'" && next === "" ? match : lead + letter.toUpperCase();
+  });
 }
 
 // clean up all-caps names from tekion (e.g. SMITH, JOHN M -> John M Smith)
 function normalizeCustomerName(rawName) {
-  let cleaned = rawName.replace(/\s+/g, " ").trim();
+  let cleaned = rawName.replace(/[\u2018\u2019`]/g, "'").replace(/\s+/g, " ").trim();
   // remove trailing punctuation and brackets left after stripping customer #
   cleaned = cleaned.replace(/[\s\-–—,#(\[\]:]+$/g, "").replace(/^[\s\-–—,#)\]\]:]+/g, "").trim();
   if (cleaned === "") {
@@ -1738,7 +1764,7 @@ function normalizeCustomerName(rawName) {
     for (let i = 0; i < words.length; i++) {
       const word = words[i];
       if (word.length > 0) {
-        titled.push(word.charAt(0).toUpperCase() + word.slice(1).toLowerCase());
+        titled.push(titleCaseNameWord(word));
       }
     }
     return titled.join(" ");
@@ -1748,7 +1774,7 @@ function normalizeCustomerName(rawName) {
 }
 
 // separate a variable-length customer number (with optional dashes, brackets, colons, spaces, or #) attached to the customer's name
-function splitNameAndCustomerNumber(rawInput) {
+function splitNameAndCustomerNumber(rawInput, options) {
   const result = {
     name: "",
     customerNumber: ""
@@ -1762,52 +1788,41 @@ function splitNameAndCustomerNumber(rawInput) {
   const plainTokenSource = "\\d+(?:[ \\t:\\-\\u2010-\\u2015\\u2212]+\\d+|\\-\\d+)*";
   const tokenSource = "(?:" + markedTokenSource + "|" + plainTokenSource + ")";
 
-  // case 1: trailing customer # (e.g. "John Smith (4829)", "Jane Doe : : [48-2910]", "Jane Doe (482 91l)", "SMITH, JOHN - 12345678")
-  const trailingRegex = new RegExp("^(.*?[A-Za-z])[,\\s:\\-\\u2013\\u2014]*(" + tokenSource + ")$");
-  const trailingMatch = text.match(trailingRegex);
-  if (trailingMatch) {
-    const candidateName = trailingMatch[1];
-    const rawNum = trailingMatch[2];
-    const hasMarker = /[#(\[\]]/.test(rawNum);
-    const cleanNum = cleanCustomerNumberToken(rawNum, hasMarker);
-    if (/[A-Za-z]{2}/.test(candidateName) && !isNonCustomerNameText(candidateName) && isAcceptableCustomerNumber(rawNum, false)) {
-      result.name = normalizeCustomerName(candidateName);
-      result.customerNumber = cleanNum;
-      return result;
+  const splitInto = function (candidateName, rawNum) {
+    if (!/[A-Za-z]{2}/.test(candidateName) || /\d/.test(candidateName)) {
+      return false;
     }
+    if (isNonCustomerNameText(candidateName, options) || !isAcceptableCustomerNumber(rawNum, false)) {
+      return false;
+    }
+    result.name = normalizeCustomerName(candidateName);
+    result.customerNumber = cleanCustomerNumberToken(rawNum, /[#(\[\]]/.test(rawNum));
+    return true;
+  };
+
+  // case 1: trailing customer # (e.g. "John Smith (4829)", "Jane Doe : : [48-2910]", "SMITH, JOHN - 12345678").
+  // a bare number must be separated from the name, so a short vin like "DF12345" stays whole.
+  const trailingMatch = text.match(new RegExp("^(.*?[A-Za-z]\\.?)(?:[,\\s:\\-\\u2013\\u2014]*(" + markedTokenSource + ")|[,\\s:\\-\\u2013\\u2014]+(" + plainTokenSource + "))$"));
+  if (trailingMatch && splitInto(trailingMatch[1], trailingMatch[2] || trailingMatch[3])) {
+    return result;
   }
 
   // case 2: leading customer # (e.g. "#9821 Alex Brown", "(48291O) John Smith", "[48-2910] : - Jane Doe")
-  const leadingRegex = new RegExp("^(" + tokenSource + ")[,\\s:\\-\\u2013\\u2014]+([A-Za-z][A-Za-z\\s.,'-]+)$");
-  const leadingMatch = text.match(leadingRegex);
-  if (leadingMatch) {
-    const rawNum = leadingMatch[1];
-    const candidateName = leadingMatch[2];
-    const hasMarker = /[#(\[\]]/.test(rawNum);
-    const cleanNum = cleanCustomerNumberToken(rawNum, hasMarker);
-    if (/[A-Za-z]{2}/.test(candidateName) && !isNonCustomerNameText(candidateName) && isAcceptableCustomerNumber(rawNum, false)) {
-      result.name = normalizeCustomerName(candidateName);
-      result.customerNumber = cleanNum;
-      return result;
-    }
+  const leadingMatch = text.match(new RegExp("^(" + tokenSource + ")[,\\s:\\-\\u2013\\u2014]+([A-Za-z][A-Za-z\\s.,'-]+)$"));
+  if (leadingMatch && splitInto(leadingMatch[2], leadingMatch[1])) {
+    return result;
   }
 
   // case 3: inline "Name [482910] | Active" with extra ocr columns/labels afterward; never match unclosed brackets
-  const inlineRegex = new RegExp("^([A-Za-z][A-Za-z\\s.,'-]{1,40}?)(?:[,\\s:\\-\\u2013\\u2014]+|(?=[#(\\[]))(" + tokenSource + ")(?=$|[\\s|;,:])");
-  const inlineMatch = text.match(inlineRegex);
-  if (inlineMatch) {
-    const candidateName = inlineMatch[1];
-    const rawNum = inlineMatch[2];
-    const hasMarker = /[#(\[\]]/.test(rawNum);
-    const cleanNum = cleanCustomerNumberToken(rawNum, hasMarker);
-    if (/[A-Za-z]{2}/.test(candidateName) && !isNonCustomerNameText(candidateName) && isAcceptableCustomerNumber(rawNum, false)) {
-      result.name = normalizeCustomerName(candidateName);
-      result.customerNumber = cleanNum;
-      return result;
-    }
+  const inlineMatch = text.match(new RegExp("^([A-Za-z][A-Za-z\\s.,'-]{1,40}?)(?:[,\\s:\\-\\u2013\\u2014]+|(?=[#(\\[]))(" + tokenSource + ")(?=$|[\\s|;,:])"));
+  if (inlineMatch && splitInto(inlineMatch[1], inlineMatch[2])) {
+    return result;
   }
 
-  result.name = normalizeCustomerName(text);
+  // a digit inside the name means ocr misread it, so leave it for a cleaner pass
+  if (/[A-Za-z]{2}/.test(text) && !/\d/.test(text)) {
+    result.name = normalizeCustomerName(text);
+  }
   return result;
 }
 
@@ -1826,19 +1841,109 @@ function formatPhoneNumber(rawPhone) {
   return "";
 }
 
-// find the first phone match in pasted or ocr text and return formatted value + raw token
-function extractPhoneFromText(rawText) {
-  const match = rawText.match(PHONE_EXTRACT_REGEX);
-  if (!match) {
+// north american area codes and exchanges both start with 2-9
+function formatValidPhone(digitsText) {
+  const formatted = formatPhoneNumber(digitsText);
+  return /^[2-9]\d{2}-[2-9]/.test(formatted) ? formatted : "";
+}
+
+// read the phone right after a label, tolerating ocr lookalikes and stray spaces inside digit groups
+function readLabeledPhone(text, start, pipeIsDigit) {
+  let digits = "";
+  let realDigitCount = 0;
+  let firstIdx = -1;
+  for (let i = start; i < text.length && i < start + 44; i++) {
+    const ch = text.charAt(i);
+    let digit = "";
+    if (ch >= "0" && ch <= "9") {
+      digit = ch;
+      realDigitCount++;
+    } else if (Object.prototype.hasOwnProperty.call(PHONE_OCR_DIGITS, ch)) {
+      digit = PHONE_OCR_DIGITS[ch];
+    } else if (ch === "|" && pipeIsDigit && digits.length > 0 && digits.length < 9) {
+      digit = "1";
+    } else if (ch === "\n" ? !/^1?(?:\d{3}|\d{6})$/.test(digits) : !/[ \t.:+()[\]\/-]/.test(ch)) {
+      return null;
+    }
+    if (digit === "") {
+      continue;
+    }
+    if (firstIdx === -1) {
+      firstIdx = i;
+    }
+    digits += digit;
+    if (digits.length === (digits.charAt(0) === "1" ? 11 : 10)) {
+      const formatted = formatValidPhone(digits);
+      if (formatted === "" || realDigitCount < 7 || /\d/.test(text.charAt(i + 1))) {
+        return null;
+      }
+      return { formatted: formatted, rawToken: text.slice(firstIdx, i + 1) };
+    }
+  }
+  return null;
+}
+
+// find the customer's phone. a labeled phone always beats loose numbers such as the dealership's own line.
+function extractPhoneFromText(rawText, vinTokens) {
+  const text = String(rawText || "");
+  const candidates = [];
+  const addCandidate = function (phone, index, isLabeled) {
+    const lineStart = text.lastIndexOf("\n", index - 1) + 1;
+    const lineEnd = text.indexOf("\n", index);
+    const line = text.slice(lineStart, lineEnd === -1 ? text.length : lineEnd);
+    let score = isLabeled ? 100 : 40;
+    if (DEALERSHIP_LINE_REGEX.test(line)) {
+      score -= 30;
+    }
+    candidates.push({ formatted: phone.formatted, rawToken: phone.rawToken, isLabeled: isLabeled, score: score });
+  };
+
+  PHONE_LABEL_REGEX.lastIndex = 0;
+  let labelMatch = PHONE_LABEL_REGEX.exec(text);
+  while (labelMatch !== null) {
+    const start = labelMatch.index + labelMatch[0].length;
+    let phone = readLabeledPhone(text, start, false) || readLabeledPhone(text, start, true);
+    if (!phone && !/^(?:home|work|primary|contact)$/i.test(labelMatch[1])) {
+      const strictMatch = text.slice(start).split(/[|\n]/)[0].match(PHONE_EXTRACT_REGEX);
+      const formatted = strictMatch ? formatValidPhone(strictMatch[1]) : "";
+      if (formatted !== "") {
+        phone = { formatted: formatted, rawToken: strictMatch[1] };
+      }
+    }
+    if (phone) {
+      addCandidate(phone, labelMatch.index, true);
+    }
+    labelMatch = PHONE_LABEL_REGEX.exec(text);
+  }
+
+  // blank out vins and reference numbers (same length, so positions still line up) before trusting unlabeled digits
+  const blank = function (match) { return match.replace(/[^\n]/g, " "); };
+  let loose = text.replace(/\b[A-HJ-NPR-Z0-9]{17}\b/gi, blank).replace(NON_PHONE_ID_REGEX, blank);
+  (vinTokens || []).forEach(function (token) {
+    loose = loose.split(token).join(blank(token));
+  });
+  const looseRegex = new RegExp(PHONE_EXTRACT_REGEX.source, "g");
+  let looseMatch = looseRegex.exec(loose);
+  while (looseMatch !== null) {
+    const formatted = formatValidPhone(looseMatch[1]);
+    const isTimestamp = /^20[0-3]\d(?:0[1-9]|1[0-2])(?:0[1-9]|[12]\d|3[01])\d{2}$/.test(looseMatch[1]);
+    if (formatted !== "" && !isTimestamp) {
+      addCandidate({ formatted: formatted, rawToken: looseMatch[1] }, looseMatch.index + looseMatch[0].length - 1, false);
+    }
+    looseMatch = looseRegex.exec(loose);
+  }
+
+  if (candidates.length === 0) {
     return null;
   }
-  const formatted = formatPhoneNumber(match[1]);
-  if (formatted === "") {
-    return null;
-  }
+  const best = candidates.reduce(function (top, candidate) {
+    return candidate.score > top.score ? candidate : top;
+  });
   return {
-    formatted: formatted,
-    rawToken: match[1]
+    formatted: best.formatted,
+    rawToken: best.rawToken,
+    isLabeled: best.isLabeled,
+    allTokens: candidates.map(function (candidate) { return candidate.rawToken; })
   };
 }
 
@@ -1852,11 +1957,13 @@ function stripLeadingAvatarInitials(text) {
 
 // clean ocr icon artifacts from an unlabeled tekion name candidate and validate a full name
 function extractCleanPersonNameCandidate(rawSegment) {
-  if (!rawSegment || /[A-Za-z0-9]@[A-Za-z0-9]/.test(rawSegment) || /\b(?:19|20)\d{2}\b/.test(rawSegment) || isNonCustomerNameText(rawSegment)) {
+  if (!rawSegment || /[A-Za-z0-9]@[A-Za-z0-9]/.test(rawSegment) || /\b(?:19|20)\d{2}\b/.test(rawSegment) || /[A-Za-z]\d+[A-Za-z]/.test(rawSegment) || isAddressText(rawSegment) || isNonCustomerNameText(rawSegment)) {
     return "";
   }
 
-  const tokens = String(rawSegment).trim().split(/\s+/);
+  const lastFirst = String(rawSegment).match(/^[^A-Za-z]*([A-Za-z][A-Za-z' -]+),\s*([A-Za-z][A-Za-z' .-]+)$/);
+  const ordered = lastFirst ? lastFirst[2] + " " + lastFirst[1] : String(rawSegment);
+  const tokens = ordered.trim().split(/\s+/);
   while (tokens.length > 2 && !/^(?:[A-Za-z][a-z][A-Za-z'.-]+|[A-Z][a-z])$/.test(tokens[0])) {
     tokens.shift();
   }
@@ -1925,10 +2032,11 @@ function scrubNonCustomerText(rawText, matchedVinTokens) {
     .replace(/\S+@\S+\.\S+/g, " ")
     .replace(/\b[A-HJ-NPR-Z0-9]{17}\b/gi, " ")
     .replace(PHONE_SCRUB_REGEX, "$1 ")
-    .replace(/\bRO(?:[ \t:;#=\-\u2013\u2014]|\r?\n(?=[\s:;#=\-\u2013\u2014]*\d))*[ \t:;#=\-\u2013\u2014]*\d[\d\-]*/gi, " ")
-    .replace(/\bRepair\s+Order(?:[ \t:;#=\-\u2013\u2014]|\r?\n(?=[\s:;#=\-\u2013\u2014]*\d))*[ \t:;#=\-\u2013\u2014]*\d[\d\-]*/gi, " ")
-    .replace(/\bTag(?:[ \t:;#=\-\u2013\u2014]|\r?\n(?=[\s:;#=\-\u2013\u2014]*\d))*[ \t:;#=\-\u2013\u2014]*\d[\d\-]*/gi, " ")
-    .replace(/\bStock(?:\s*(?:no\.?|num\.?|number|#))?[ \t:;#=\-\u2013\u2014]+[A-Za-z0-9\-]*\d[A-Za-z0-9\-]*/gi, " ")
+    .replace(/\bRO(?:[ \t:;#=\-\u2013\u2014]|\r?\n(?=[\s:;#=\-\u2013\u2014]*\d))*[ \t:;#=\-\u2013\u2014]*(?:\|[ \t]*)?\d[\d\-]*/gi, " ")
+    .replace(/\bRepair\s+Order(?:[ \t:;#=\-\u2013\u2014]|\r?\n(?=[\s:;#=\-\u2013\u2014]*\d))*[ \t:;#=\-\u2013\u2014]*(?:\|[ \t]*)?\d[\d\-]*/gi, " ")
+    .replace(/\bTag(?:[ \t:;#=\-\u2013\u2014]|\r?\n(?=[\s:;#=\-\u2013\u2014]*\d))*[ \t:;#=\-\u2013\u2014]*(?:\|[ \t]*)?\d[\d\-]*/gi, " ")
+    .replace(/\bStock(?:\s*(?:no\.?|num\.?|number|#))?[ \t:;#=\-\u2013\u2014|]+[A-Za-z0-9\-]*\d[A-Za-z0-9\-]*/gi, " ")
+    .replace(/\b(?=[A-Z0-9]?[A-Z])[A-HJ-NPR-Z0-9]{2}\d{5}\b/gi, " ")
     .replace(/\b[A-Z]{1,4}[-\u2013\u2014]\d{3,8}\b/g, " ")
     .replace(/\b\d{1,3}(?:,\d{3})+\s*(?:km|mi|miles)?\b/gi, " ")
     .replace(/\b\d+\s*(?:km|mi|miles)\b/gi, " ")
@@ -1952,13 +2060,35 @@ function scrubNonCustomerText(rawText, matchedVinTokens) {
   return scrubbed;
 }
 
+function advisorNameKey(name) {
+  return normalizeCustomerName(String(name || "")).toLowerCase().replace(/[^a-z]+/g, " ").trim();
+}
+
+// take service advisors out of the text so they are never read as the customer
+function scrubAdvisorText(text, advisorNames) {
+  let scrubbed = String(text || "").replace(
+    /\b(?:service[ \t]+)?(?:advisor|adviser|technician)(?:[ \t]+name)?(?:[ \t]*[:#=-][ \t]*(?:\|[ \t]*)?\n?|[ \t]*\|[ \t]*|[ \t]*\n|[ \t]+)(?:(?!\b(?:customer|cust|client|name|phone|mobile|cell|tel|email|vin|vehicle|ro|tag|status|id)\b)[^|\n])*/gi,
+    function (match) { return match.indexOf("\n") === -1 ? " | " : " | \n"; }
+  );
+  (advisorNames || []).forEach(function (name) {
+    const words = String(name || "").trim().split(/\s+/).map(escapeRegExp);
+    if (words.length < 2) {
+      return;
+    }
+    const lastFirst = words[words.length - 1] + "[ \\t]*,[ \\t]*" + words.slice(0, -1).join("[ \\t]+");
+    scrubbed = scrubbed.replace(new RegExp("(^|[^\\w'-])(?:" + words.join("[ \\t]+") + "|" + lastFirst + ")(?![\\w'-]|[ \\t]+(?:jr|sr|ii|iii)\\b)(?:[ \\t]*[#(\\[]?[ \\t]*\\d{2,7}(?![\\d.-])[)\\]]?)?", "gi"), "$1 | ");
+  });
+  return scrubbed;
+}
+
 // find the best unlabeled 2-4 word person name in scrubbed text, preferring lines adjacent to a phone number
-function findBestUnlabeledPersonName(rawBlock, scrubbedBlock, phoneInfo) {
+function findBestUnlabeledPersonName(rawBlock, scrubbedBlock, phoneInfo, isAdvisor) {
   const rawLines = String(rawBlock || "").split(/\r?\n/);
   const phoneLineIndices = [];
   if (phoneInfo && phoneInfo.rawToken) {
+    const hasCustomerPhone = rawLines.some(function (line) { return line.indexOf(phoneInfo.rawToken) !== -1; });
     for (let r = 0; r < rawLines.length; r++) {
-      if (rawLines[r].indexOf(phoneInfo.rawToken) !== -1 || PHONE_EXTRACT_REGEX.test(rawLines[r])) {
+      if (hasCustomerPhone ? rawLines[r].indexOf(phoneInfo.rawToken) !== -1 : PHONE_EXTRACT_REGEX.test(rawLines[r])) {
         phoneLineIndices.push(r);
       }
     }
@@ -1971,7 +2101,7 @@ function findBestUnlabeledPersonName(rawBlock, scrubbedBlock, phoneInfo) {
     const segments = scrubbedLines[i].split(/[|\t•]+/);
     for (let s = 0; s < segments.length; s++) {
       const candName = extractCleanPersonNameCandidate(segments[s]);
-      if (candName === "") {
+      if (candName === "" || (isAdvisor && isAdvisor(candName))) {
         continue;
       }
       if (firstCandidate === "") {
@@ -1998,54 +2128,56 @@ function findBestUnlabeledPersonName(rawBlock, scrubbedBlock, phoneInfo) {
   return firstCandidate;
 }
 
+// find a loose customer # on the customer's own line, or up to 2 lines away
 function findBestUnlabeledCustomerNumber(rawText, customerName) {
   const lines = String(rawText || "").split(/\r?\n/);
-  const normalizedName = String(customerName || "").toLowerCase();
+  const nameWords = String(customerName || "").toLowerCase().split(/\s+/).filter(Boolean);
   const candidates = [];
-  const excludedContext = /\b(?:vin|phone|tel|cell|fax|odometer|mileage|model|year|ro|repair order|tag|plate|appointment|date|time|stock)\b/i;
+  const excludedContext = /\b(?:vin|phone|mobile|tel|cell|fax|ext|extension|odometer|mileage|model|year|ro|repair order|order|ref|reference|invoice|po|job|tag|plate|appointment|date|time|stock|total|amount|balance|qty|hours)\b|\$/i;
   const numberRegex = /(?:^|[^\dA-Za-z])([#(\[]?\s*\d+(?:[-\u2013\u2014]\d+)*\s*[)\]]?)(?=$|[^\dA-Za-z])/g;
+
+  const hasName = function (line) {
+    if (nameWords.length === 0) {
+      return extractCleanPersonNameCandidate(line) !== "";
+    }
+    const lower = line.toLowerCase();
+    return nameWords.every(function (word) { return lower.indexOf(word) !== -1; });
+  };
 
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i];
-    if (excludedContext.test(line)) {
+    if (excludedContext.test(line) || isAddressText(line)) {
       continue;
     }
 
-    const lineHasName = (normalizedName !== "" && line.toLowerCase().indexOf(normalizedName) !== -1)
-      || extractCleanPersonNameCandidate(line) !== "";
+    let score = 0;
+    if (/\b(?:customer|cust|account|client)\b/i.test(line)) {
+      score = 120;
+    } else if (hasName(line)) {
+      score = 90;
+    } else {
+      for (let distance = 1; distance <= 2 && score === 0; distance++) {
+        const isNear = [i - distance, i + distance].some(function (n) {
+          return n >= 0 && n < lines.length && !excludedContext.test(lines[n]) && hasName(lines[n]);
+        });
+        if (isNear) {
+          score = distance === 1 ? 55 : 40;
+        }
+      }
+    }
+    if (score === 0) {
+      continue;
+    }
+
+    numberRegex.lastIndex = 0;
     let match = numberRegex.exec(line);
     while (match !== null) {
-      const rawNumber = match[1];
-      const cleanedNumber = cleanCustomerNumberToken(rawNumber);
-      if (cleanedNumber !== "" && isAcceptableCustomerNumber(rawNumber, false)) {
-        const explicitLabel = /\b(?:customer|cust|account|client)\b/i.test(line);
-        let score = 0;
-        if (explicitLabel) {
-          score = 120;
-        } else if (lineHasName) {
-          score = 90;
-        }
-
-        if (score === 0) {
-          for (let adjacent = Math.max(0, i - 1); adjacent <= Math.min(lines.length - 1, i + 1); adjacent++) {
-            if (adjacent === i || excludedContext.test(lines[adjacent])) {
-              continue;
-            }
-            if ((normalizedName !== "" && lines[adjacent].toLowerCase().indexOf(normalizedName) !== -1)
-              || extractCleanPersonNameCandidate(lines[adjacent]) !== "") {
-              score = 55;
-              break;
-            }
-          }
-        }
-
-        if (score > 0) {
-          candidates.push({ value: cleanedNumber, score: score, position: i });
-        }
+      const cleanedNumber = cleanCustomerNumberToken(match[1]);
+      if (cleanedNumber !== "" && isAcceptableCustomerNumber(match[1], false)) {
+        candidates.push({ value: cleanedNumber, score: score, position: i });
       }
       match = numberRegex.exec(line);
     }
-    numberRegex.lastIndex = 0;
   }
 
   candidates.sort(function (a, b) {
@@ -2060,8 +2192,9 @@ function findBestUnlabeledCustomerNumber(rawText, customerName) {
 // extract customer # after an explicit label, tolerating arbitrary spaces, colons, up to 2 line wraps, and OCR digit lookalikes
 function extractLabeledCustomerNumber(scrubbedText) {
   const text = String(scrubbedText || "");
-  const labelRegex = /\b(?:customer|cust\.?|account|acct\.?|client|member)(?:[ \t:.\-]*\r?\n?[ \t:.\-]*)?(?:id|no\.?|num\.?|number|#)(?=$|[\s:;#=\-\u2010-\u2015\u2212•(0-9\[])/gi;
-  const sepRegex = /^(?:[ \t:;#=\-\u2010-\u2015\u2212•]*\r?\n?){1,2}[ \t:;#=\-\u2010-\u2015\u2212•]*/;
+  const labelRegex = /(?:\b(?:customer|cust\.?|account|acct\.?|client|member|profile|dms)(?:[ \t:.\-]*\r?\n?[ \t:.\-]*)?(?:id|no\.?|num\.?|number|#)|(?:^|[\n|])[ \t]*id(?=[ \t]*[:#|]))(?=$|[\s:;#=\-\u2010-\u2015\u2212•|(0-9\[])/gi;
+  // ocr columns arrive as "Customer # | 482910", so one divider may sit between the label and its value
+  const sepRegex = /^(?:[ \t:;#=\-\u2010-\u2015\u2212•]*\r?\n?){1,2}[ \t:;#=\-\u2010-\u2015\u2212•]*(?:\|[ \t:;#=-]*)?/;
   const valueRegex = /^([#(\[]*[ \t]*[0-9OoQqIil|]+(?:[ \t:\-\u2010-\u2015\u2212]+[ \t]*[0-9OoQqIil|]+)*[ \t]*[)\]]*)/;
   const phoneStartRegex = /^(?:\+?1[-.:\s\u2010-\u2015]*)?[\[(]?[2-9][0-9]{2}[\])]?[-.:\s\u2010-\u2015]*[0-9]{3}[-.:\s\u2010-\u2015]*[0-9]{4}\b/;
   const timeTokenRegex = /^[0-9]{1,2}:[0-9]{2}[ \t]*(?:AM|PM)?$/i;
@@ -2096,154 +2229,213 @@ function extractLabeledCustomerNumber(scrubbedText) {
   return "";
 }
 
-// pull out the vin, phone, customer #, and name from ocr or pasted tekion text
-function parseTekionOrAwpText(rawText, options) {
-  rawText = cleanOcrText(rawText);
-  if (!rawText || rawText.trim() === "") {
-    showToast("no text found to parse.");
-    return;
+// tidy the text after a "Customer Name" label: first column only, without neighboring fields or [edit] links
+function cleanLabeledNameValue(rawValue) {
+  return rawValue
+    .replace(/^[\s|]+/, "")
+    .split("|")[0]
+    .replace(/\s+(?:Vehicle|Phone|Email|VIN|Last\s+Visit|Appointment|Upcoming|Notify|Cancel|Edit|RO\s*#|Tag\s*#)\b.*/i, "")
+    .replace(/\s+(?:Customer|Cust\.?|Client|Account|Acct\.?|Profile|DMS|ID|Mobile|Cell|Tel|Home|Work)\s*(?:ID|No\.?|Number)?\s*[:#].*/i, "")
+    .replace(/\s*\[\s*(?:edit|view|copy)\s*\]/gi, "")
+    .replace(/\s*[(\[][^0-9)\]]{0,12}[)\]]\s*$/g, "")
+    .replace(/\s*[^\w)\]]+\s*$/, "")
+    .trim();
+}
+
+// read the vin, phone, customer #, and name out of one block of text without touching the page.
+// options.advisorNames are never returned as the customer; options.preferredNameText is searched first for a loose name.
+function extractFieldsFromText(rawText, options) {
+  const settings = options || {};
+  const text = cleanOcrText(rawText);
+  const fields = {
+    vin: "",
+    vinScore: -1,
+    phone: "",
+    phoneLabeled: false,
+    name: "",
+    nameLabeled: false,
+    customerNumber: "",
+    customerNumberLabeled: false
+  };
+  if (text === "") {
+    return fields;
   }
 
-  if (options && options.clearPrevious) {
-    const clearIds = ["customer-name", "customer-number", "customer-phone", "customer-vin"];
-    for (let c = 0; c < clearIds.length; c++) {
-      const clearEl = document.getElementById(clearIds[c]);
-      if (clearEl) {
-        clearEl.value = "";
-      }
-    }
-    const resetHelper = document.getElementById("vin-helper-text");
-    if (resetHelper) {
-      resetHelper.textContent = "paste full vin or 7 chars for awp";
-    }
-  }
+  const advisorKeys = (settings.advisorNames || []).map(advisorNameKey);
+  const isAdvisor = function (name) {
+    return advisorKeys.indexOf(advisorNameKey(name)) !== -1;
+  };
 
-  let matchedCount = 0;
-  let foundName = "";
-  let foundCustNum = "";
-  const vinInfo = extractAndCleanVin(rawText);
-  const filledVin = vinInfo.vin;
+  const vinInfo = extractAndCleanVin(text);
+  fields.vin = vinInfo.vin;
+  fields.vinScore = vinInfo.score;
 
-  if (filledVin !== "") {
-    const vinInput = document.getElementById("customer-vin");
-    const vinHelper = document.getElementById("vin-helper-text");
-    if (vinInput) {
-      vinInput.value = filledVin;
-      matchedCount = matchedCount + 1;
-    }
-    if (vinHelper) {
-      vinHelper.textContent = "awp last 7 digits: " + extractLast7Vin(filledVin);
-    }
-  }
-
-  // look for a 10-digit phone number (raw digits, dashes, dots, spaces, or brackets)
-  const phoneInfo = extractPhoneFromText(rawText);
+  const phoneInfo = extractPhoneFromText(text, vinInfo.matchedTokens);
   if (phoneInfo) {
-    const phoneInput = document.getElementById("customer-phone");
-    if (phoneInput) {
-      phoneInput.value = phoneInfo.formatted;
-      matchedCount = matchedCount + 1;
-    }
+    fields.phone = phoneInfo.formatted;
+    fields.phoneLabeled = phoneInfo.isLabeled;
   }
 
-  const scrubbedText = scrubNonCustomerText(rawText, vinInfo.matchedTokens);
+  const usedTokens = vinInfo.matchedTokens.concat(phoneInfo ? phoneInfo.allTokens : []);
+  const scrub = function (block) {
+    return scrubNonCustomerText(scrubAdvisorText(block, settings.advisorNames), usedTokens);
+  };
+  const scrubbedText = scrub(text);
 
-  // look for explicit customer number label (allows 2-7 digits, brackets, hyphens, #, stray spaces/colons, line breaks, OCR digit fixes)
-  foundCustNum = extractLabeledCustomerNumber(scrubbedText);
+  // explicit customer number label (allows 2-7 digits, brackets, hyphens, #, stray spaces/colons, line breaks, OCR digit fixes)
+  fields.customerNumber = extractLabeledCustomerNumber(scrubbedText);
+  fields.customerNumberLabeled = fields.customerNumber !== "";
 
-  // check labeled customer name first and split out any attached variable-length customer #
-  const nameRegex = /\b(?:customer[ \t]*name|client[ \t]*name|(?:customer|client)(?![ \t:.\-\r\n]*(?:id|no\.?|num\.?|number|#))|name)(?:(?:[ \t]*[:#\-][ \t]*)+(?:\r?\n[ \t]*)?|\r?\n[ \t]*)([^\r\n]+)/gi;
+  // labeled customer name first, splitting out any attached variable-length customer #
+  const nameRegex = /\b(?:(?:customer|cust\.?|client)[ \t]*name|(?:customer|client)(?![ \t:.\-\r\n|]*(?:(?:id|no\.?|num\.?|number)(?![A-Za-z])|#))|name)(?:(?:[ \t]*[:#\-][ \t]*)+(?:\|[ \t]*)?(?:\r?\n[ \t]*)?|[ \t]*\|[ \t]*|\r?\n[ \t]*)([^\r\n]+)/gi;
   let nameMatch = nameRegex.exec(scrubbedText);
-  while (nameMatch !== null) {
-    const cleanedLabeledLine = nameMatch[1]
-      .split("|")[0]
-      .replace(/\s+(?:Vehicle|Phone|Email|VIN|Last\s+Visit|Appointment|Upcoming|Notify|Cancel|Edit|RO\s*#|Tag\s*#)\b.*/i, "")
-      .replace(/\s*\([^0-9)]{0,5}\)\s*$/g, "")
-      .replace(/\s*[^\w)\]]+\s*$/, "")
-      .trim();
-    if (!/^(?:customer|cust\.?|client|account|acct\.?|phone|tel|cell|vin|ro|repair|tag|email|advisor|vehicle|model|year)\b/i.test(cleanedLabeledLine)) {
-      const splitLabeled = splitNameAndCustomerNumber(cleanedLabeledLine);
-      const cleanedLabeledName = stripLeadingAvatarInitials(splitLabeled.name);
-      if (cleanedLabeledName !== "" && !isNonCustomerNameText(cleanedLabeledName)) {
-        foundName = cleanedLabeledName;
+  while (nameMatch !== null && fields.name === "") {
+    const labeledValue = cleanLabeledNameValue(nameMatch[1]);
+    if (!/^(?:(?:customer|cust\.?|client|account|acct\.?|phone|mobile|tel|cell|vin|repair|tag|email|address|advisor|vehicle|model|year|id|name)\b|ro[ \t]*(?:$|[:#\d]))/i.test(labeledValue)) {
+      const split = splitNameAndCustomerNumber(labeledValue, { isLabeled: true });
+      const labeledName = stripLeadingAvatarInitials(split.name);
+      if (labeledName !== "" && !isNonCustomerNameText(labeledName, { isLabeled: true }) && !isAdvisor(labeledName)) {
+        fields.name = labeledName;
+        fields.nameLabeled = true;
       }
-      if (splitLabeled.customerNumber !== "" && foundCustNum === "") {
-        foundCustNum = splitLabeled.customerNumber;
-      }
-      if (foundName !== "") {
-        break;
+      if (split.customerNumber !== "" && fields.customerNumber === "") {
+        fields.customerNumber = split.customerNumber;
+        fields.customerNumberLabeled = true;
       }
     }
     nameMatch = nameRegex.exec(scrubbedText);
   }
 
-  // fallback: scan lines/columns for tekion/awp header format like "John Smith (4829)" or "SMITH, JOHN [48-2910]"
-  if (foundName === "" || foundCustNum === "") {
-    const lines = scrubbedText.split(/\r?\n/);
-    for (let i = 0; i < lines.length; i++) {
-      const segments = lines[i].split(/[|\t•]+/);
-      for (let s = 0; s < segments.length; s++) {
-        const seg = segments[s].trim();
-        if (seg === "") {
-          continue;
-        }
-        if (/\b(ave|avenue|st|street|rd|road|blvd|drive|dr|way|lane|ln|hwy|suite|unit|apt|vin|phone|tel|cell|fax|odometer|mileage)\b/i.test(seg)) {
-          continue;
-        }
-        const segSplit = splitNameAndCustomerNumber(seg);
-        const segName = stripLeadingAvatarInitials(segSplit.name);
-        if (segName !== "" && segSplit.customerNumber !== "") {
-          const wordCount = segName.split(/\s+/).length;
-          if (wordCount >= 1 && wordCount <= 4) {
-            if (foundName === "") {
-              foundName = segName;
-            }
-            if (foundCustNum === "") {
-              foundCustNum = segSplit.customerNumber;
-            }
-            break;
-          }
-        }
+  // fallback: tekion/awp header format like "John Smith (4829)" or "SMITH, JOHN [48-2910]"
+  if (fields.name === "" || fields.customerNumber === "") {
+    const segments = scrubbedText.split(/[|\t•\n]+/);
+    for (let i = 0; i < segments.length; i++) {
+      const seg = segments[i].trim();
+      if (seg === "" || isAddressText(seg) || /\b(?:vin|phone|tel|cell|fax|odometer|mileage)\b/i.test(seg)) {
+        continue;
       }
-      if (foundName !== "" && foundCustNum !== "") {
+      const split = splitNameAndCustomerNumber(seg);
+      const segName = stripLeadingAvatarInitials(split.name);
+      const wordCount = segName.split(/\s+/).length;
+      if (split.customerNumber !== "" && wordCount >= 2 && wordCount <= 5 && !isAdvisor(segName)) {
+        if (fields.name === "") {
+          fields.name = segName;
+        }
+        if (fields.customerNumber === "") {
+          fields.customerNumber = split.customerNumber;
+        }
         break;
       }
     }
   }
 
-  if (foundCustNum === "") {
-    foundCustNum = findBestUnlabeledCustomerNumber(scrubbedText, foundName);
+  // unlabeled tekion RO header bars: rightmost banner column first when there is one, then the full text
+  if (fields.name === "" && settings.preferredNameText) {
+    const preferredText = cleanOcrText(settings.preferredNameText);
+    fields.name = findBestUnlabeledPersonName(preferredText, scrub(preferredText), phoneInfo, isAdvisor);
+  }
+  if (fields.name === "") {
+    fields.name = findBestUnlabeledPersonName(text, scrubbedText, phoneInfo, isAdvisor);
   }
 
-  // fallback for unlabeled tekion RO header bars: prioritize rightmost banner column if available, then scan full text
-  if (foundName === "") {
-    if (options && options.preferredNameText) {
-      const preferredScrubbed = scrubNonCustomerText(options.preferredNameText, vinInfo.matchedTokens);
-      foundName = findBestUnlabeledPersonName(options.preferredNameText, preferredScrubbed, phoneInfo);
-    }
-    if (foundName === "") {
-      foundName = findBestUnlabeledPersonName(rawText, scrubbedText, phoneInfo);
-    }
+  if (fields.customerNumber === "") {
+    fields.customerNumber = findBestUnlabeledCustomerNumber(scrubbedText, fields.name);
   }
+  return fields;
+}
 
-  if (foundName !== "") {
-    const nameInput = document.getElementById("customer-name");
-    if (nameInput) {
-      nameInput.value = foundName;
+// combine separate ocr passes field by field, so one garbled pass cannot spoil a cleaner read.
+// each pass is { fields, isRecovery }; the recovery pass only reads uppercase ids, so it only fills the vin and customer #.
+function mergeExtractedFields(passes) {
+  const pickBest = function (key, scoreFields) {
+    const totals = {};
+    let best = "";
+    passes.forEach(function (pass) {
+      const value = pass.fields[key];
+      if (value === "" || (pass.isRecovery && key !== "vin" && key !== "customerNumber")) {
+        return;
+      }
+      // passes that agree back each other up, but never enough to outrank a better kind of match
+      const score = scoreFields(pass.fields) - (pass.isRecovery && key === "customerNumber" ? 60 : 0);
+      totals[value] = totals[value] === undefined ? score : Math.max(totals[value], score) + 5;
+      if (best === "" || totals[value] > totals[best]) {
+        best = value;
+      }
+    });
+    return best;
+  };
+
+  return {
+    vin: pickBest("vin", function (fields) { return fields.vinScore; }),
+    phone: pickBest("phone", function (fields) { return fields.phoneLabeled ? 100 : 40; }),
+    name: pickBest("name", function (fields) {
+      const words = fields.name.split(" ");
+      const isClean = words.length >= 2 && words.every(function (word) {
+        return /^(?:[A-Z][a-z]*\.?|de|van|von|la|le|da|del|(?:[A-Z][a-z]*['-]?)+[a-z]\.?)$/.test(word);
+      });
+      return (fields.nameLabeled ? 100 : 40) + (isClean ? 30 : 0);
+    }),
+    customerNumber: pickBest("customerNumber", function (fields) { return fields.customerNumberLabeled ? 100 : 40; })
+  };
+}
+
+// say which core fields a read is still missing
+function assessOcrExtraction(source, options) {
+  const fields = typeof source === "string" ? extractFieldsFromText(source, options) : source;
+  return {
+    hasVin17: fields.vin.length === 17,
+    hasValidVin: isValidVinCheckDigit(fields.vin),
+    hasCustNum: fields.customerNumber !== "",
+    hasName: fields.name !== "",
+    hasPhone: fields.phone !== ""
+  };
+}
+
+function getAdvisorNames() {
+  return appState.advisors.map(function (advisor) { return advisor.name; });
+}
+
+// put the extracted fields on the form
+function applyExtractedFields(fields, options) {
+  const targets = {
+    "customer-vin": fields.vin,
+    "customer-phone": fields.phone,
+    "customer-name": fields.name,
+    "customer-number": fields.customerNumber
+  };
+  const clearPrevious = Boolean(options && options.clearPrevious);
+  let matchedCount = 0;
+  Object.keys(targets).forEach(function (id) {
+    const input = document.getElementById(id);
+    if (!input) {
+      return;
+    }
+    if (targets[id] !== "") {
+      input.value = targets[id];
       matchedCount = matchedCount + 1;
+    } else if (clearPrevious) {
+      input.value = "";
     }
-  }
+  });
 
-  if (foundCustNum !== "") {
-    const custInput = document.getElementById("customer-number");
-    if (custInput) {
-      custInput.value = foundCustNum;
-      matchedCount = matchedCount + 1;
-    }
+  const vinHelper = document.getElementById("vin-helper-text");
+  if (vinHelper && fields.vin !== "") {
+    vinHelper.textContent = "awp last 7 digits: " + extractLast7Vin(fields.vin);
+  } else if (vinHelper && clearPrevious) {
+    vinHelper.textContent = "paste full vin or 7 chars for awp";
   }
 
   updateEmailPreview();
   showToast("auto-filled " + matchedCount + " field(s) from pasted info.");
+}
+
+// pull out the vin, phone, customer #, and name from pasted tekion text
+function parseTekionOrAwpText(rawText, options) {
+  if (cleanOcrText(rawText) === "") {
+    showToast("no text found to parse.");
+    return;
+  }
+  applyExtractedFields(extractFieldsFromText(rawText, { advisorNames: getAdvisorNames() }), options);
 }
 
 // show my pasted screenshot in the middle column
