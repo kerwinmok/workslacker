@@ -22,6 +22,9 @@ function createParserContext() {
       addEventListener: function (name, listener) {
         this.listeners[name] = listener;
       },
+      closest: function () {
+        return this;
+      },
       appendChild: function (child) {
         this.children.push(child);
       }
@@ -157,6 +160,7 @@ test("adds an extended warranty concern to existing saved quick picks", function
   vm.runInContext([
     "updateEmailPreview = function () {};",
     "loadSavedSettings();",
+    "listenForChipClicks();",
     "renderServiceChips();"
   ].join("\n"), parser.context);
 
@@ -165,7 +169,7 @@ test("adds an extended warranty concern to existing saved quick picks", function
   });
   assert.ok(warrantyChip);
   assert.equal(warrantyChip.title, "Customer Concern");
-  warrantyChip.listeners.click();
+  parser.elements["service-chips"].listeners.click({ target: warrantyChip });
   assert.equal(
     vm.runInContext('appState.selectedServices.includes("Extended Warranty Inquiry")', parser.context),
     true

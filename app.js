@@ -398,11 +398,13 @@ function selectAdvisorByIndex(idx) {
   const advisor = appState.advisors[idx];
   appState.selectedAdvisorIndex = idx;
   const nameInput = byId("advisor-name-input");
-  if (nameInput) {
-    nameInput.value = advisor.name;
-  }
-  renderAdvisorPills();
+  setValue(nameInput, advisor.name);
+  highlightSelectedAdvisor();
   updateEmailPreview();
+}
+
+function highlightSelectedAdvisor() {
+  highlightChips(byId("advisor-pills"), function (i) { return i === appState.selectedAdvisorIndex; });
 }
 
 // add a new advisor (or select it if already present) and persist to storage/usb
@@ -513,20 +515,18 @@ async function syncConfigFromUsbServer() {
       return;
     }
     const cfg = await response.json();
+    // an edit made while this was loading is newer than what the usb had
+    if (usbSyncTimer !== 0 || usbSyncInFlight) {
+      return;
+    }
+    const before = JSON.stringify(buildConfigPayload());
     if (applyConfigObject(cfg)) {
-      localStorage.setItem(STORAGE_KEYS.ADVISORS, JSON.stringify(appState.advisors));
-      localStorage.setItem(STORAGE_KEYS.CC_LIST, JSON.stringify(appState.ccContacts));
-      localStorage.setItem(STORAGE_KEYS.SIGNATURE, appState.signature);
-      localStorage.setItem(STORAGE_KEYS.TEMPLATES, JSON.stringify(appState.templates));
-      localStorage.setItem(STORAGE_KEYS.SERVICES, JSON.stringify(appState.services));
-      localStorage.setItem(STORAGE_KEYS.CATEGORIES, JSON.stringify(appState.categories));
-
-      const sigInput = byId("signature-input");
-      if (sigInput) {
-        sigInput.value = appState.signature;
-      }
-      if (appState.advisors.length > 0 && (appState.selectedAdvisorIndex < 0 || appState.selectedAdvisorIndex >= appState.advisors.length)) {
-        selectAdvisorByIndex(0);
+      lastUsbPayload = JSON.stringify(cfg);
+      writeSettingsToBrowserStorage();
+      // the usb copy is usually the same as the one already on screen
+      if (JSON.stringify(buildConfigPayload()) !== before) {
+        setValue(byId("signature-input"), appState.signature);
+        renderAdvisorPills();
         if (appState.advisors.length > 0) {
           const isInList = appState.selectedAdvisorIndex >= 0 && appState.selectedAdvisorIndex < appState.advisors.length;
           selectAdvisorByIndex(isInList ? appState.selectedAdvisorIndex : 0);
@@ -535,10 +535,6 @@ async function syncConfigFromUsbServer() {
         renderTemplateManagement();
         renderServiceManagement();
         updateEmailPreview();
-      } else if (appState.selectedAdvisorIndex >= 0 && appState.selectedAdvisorIndex < appState.advisors.length) {
-        selectAdvisorByIndex(appState.selectedAdvisorIndex);
-      } else {
-        renderAdvisorPills();
       }
       setUsbSyncStatus("connected — advisors and templates auto-save to advisors.json.");
     }
@@ -547,36 +543,69 @@ async function syncConfigFromUsbServer() {
   }
 }
 
-// write config changes back to the usb drive when launched via usb launcher
-async function syncConfigToUsbServer() {
+const USB_SYNC_DELAY_MS = 400;
+let usbSyncTimer = 0;
+let usbSyncInFlight = false;
+let lastUsbPayload = "";
+
+// write config changes back to the usb drive when launched via usb launcher.
+// a burst of edits waits until it settles, so the drive is only written once
+function syncConfigToUsbServer() {
   if (!isLocalUsbServer()) {
     return;
   }
+  clearTimeout(usbSyncTimer);
+  usbSyncTimer = setTimeout(postConfigToUsbServer, USB_SYNC_DELAY_MS);
+}
+
+async function postConfigToUsbServer(isLeaving) {
+  clearTimeout(usbSyncTimer);
+  usbSyncTimer = 0;
+  // one write at a time, so an older save can never land on top of a newer one
+  if (usbSyncInFlight && isLeaving !== true) {
+    syncConfigToUsbServer();
+    return;
+  }
+  const payload = JSON.stringify(buildConfigPayload());
+  if (payload === lastUsbPayload) {
+    setUsbSyncStatus("saved to usb advisors.json and browser storage.");
+    return;
+  }
+  usbSyncInFlight = true;
   try {
     const response = await fetch("/api/config", {
       method: "POST",
       headers: {
         "Content-Type": "application/json"
       },
-      body: JSON.stringify(buildConfigPayload())
+      body: payload,
+      // lets the save finish after the window closes; browsers cap these at 64 kb
+      keepalive: isLeaving === true && payload.length < 60000
     });
     if (response.ok) {
+      lastUsbPayload = payload;
       setUsbSyncStatus("saved to usb advisors.json and browser storage.");
     }
   } catch (err) {
     setUsbSyncStatus("usb file write failed — saved in browser storage.");
+  } finally {
+    usbSyncInFlight = false;
   }
 }
 
 // save my advisor list, cc list, and signature to both browser storage and usb config
 function saveSettingsToStorage() {
+  writeSettingsToBrowserStorage();
+  syncConfigToUsbServer();
+}
+
+function writeSettingsToBrowserStorage() {
   localStorage.setItem(STORAGE_KEYS.ADVISORS, JSON.stringify(appState.advisors));
   localStorage.setItem(STORAGE_KEYS.CC_LIST, JSON.stringify(appState.ccContacts));
   localStorage.setItem(STORAGE_KEYS.SIGNATURE, appState.signature);
   localStorage.setItem(STORAGE_KEYS.TEMPLATES, JSON.stringify(appState.templates));
   localStorage.setItem(STORAGE_KEYS.SERVICES, JSON.stringify(appState.services));
   localStorage.setItem(STORAGE_KEYS.CATEGORIES, JSON.stringify(appState.categories));
-  syncConfigToUsbServer();
 }
 
 // update the little status bar at the bottom right
@@ -608,40 +637,11 @@ function renderAdvisorPills() {
     nameBtn.type = "button";
     nameBtn.className = "chip-name-btn";
     nameBtn.textContent = advisor.name;
-    nameBtn.addEventListener("click", function () {
-      selectAdvisorByIndex(i);
-    });
 
     pill.appendChild(nameBtn);
     container.appendChild(pill);
   }
 }
-
-// show my saved advisors inside the settings popup so i can delete or add people
-function renderSettingsAdvisorList() {
-  const listEl = byId("settings-advisor-list");
-  if (!listEl) {
-    return;
-  }
-  listEl.innerHTML = "";
-
-  for (let i = 0; i < appState.advisors.length; i++) {
-    const advisor = appState.advisors[i];
-    const row = document.createElement("div");
-    row.className = "advisor-row-item";
-
-    const nameInput = document.createElement("input");
-    nameInput.type = "text";
-    nameInput.value = advisor.name;
-    nameInput.setAttribute("aria-label", "advisor name");
-
-    const saveBtn = document.createElement("button");
-    saveBtn.type = "button";
-    saveBtn.className = "btn btn-secondary";
-    saveBtn.textContent = "save";
-    saveBtn.addEventListener("click", function () {
-      updateAdvisorNameAtIndex(i, nameInput.value);
-    });
 
 let settingsListsStale = false;
 
@@ -671,9 +671,35 @@ function openSettingsModal() {
   }
 }
 
+// show my saved advisors inside the settings popup so i can delete or add people
+function renderSettingsAdvisorList() {
+  if (skipHiddenSettingsList()) return;
+  const listEl = byId("settings-advisor-list");
+  if (!listEl) {
+    return;
+  }
+  listEl.innerHTML = "";
+
+  for (let i = 0; i < appState.advisors.length; i++) {
+    const advisor = appState.advisors[i];
+    const row = document.createElement("div");
+    row.className = "advisor-row-item";
+
+    const nameInput = document.createElement("input");
+    nameInput.type = "text";
+    nameInput.value = advisor.name;
+    nameInput.setAttribute("aria-label", "advisor name");
+
+    const saveBtn = document.createElement("button");
+    saveBtn.type = "button";
+    saveBtn.className = "btn btn-secondary";
+    saveBtn.textContent = "save";
+    saveBtn.addEventListener("click", function () {
+      updateAdvisorNameAtIndex(i, nameInput.value);
+    });
+
     const removeBtn = document.createElement("button");
     removeBtn.type = "button";
-  if (skipHiddenSettingsList()) return;
     removeBtn.className = "btn btn-danger";
     removeBtn.textContent = "remove";
     removeBtn.addEventListener("click", function () {
@@ -687,20 +713,66 @@ function openSettingsModal() {
   }
 }
 
+// every service gets a chip in the same order as the list; searching only hides the ones that don't match
 function renderServiceChips() {
   const container = byId("service-chips");
-  const query = (byId("service-search") || {}).value || "";
   if (!container) return;
   container.innerHTML = "";
-  appState.services.filter(function (service) {
-    return service.name.toLowerCase().includes(query.trim().toLowerCase());
-  }).forEach(function (service) {
+  appState.services.forEach(function (service) {
     const button = document.createElement("button");
     button.type = "button";
     button.className = "chip service-chip";
     button.textContent = service.name;
     button.title = service.category || "service";
     container.appendChild(button);
+  });
+  highlightSelectedServices();
+  filterServiceChips();
+}
+
+function highlightSelectedServices() {
+  highlightChips(byId("service-chips"), function (i) {
+    return appState.selectedServices.includes(appState.services[i].name);
+  });
+}
+
+function filterServiceChips() {
+  const container = byId("service-chips");
+  if (!container) return;
+  const query = ((byId("service-search") || {}).value || "").trim().toLowerCase();
+  appState.services.forEach(function (service, i) {
+    container.children[i].classList.toggle("hidden", !service.name.toLowerCase().includes(query));
+  });
+}
+
+function toggleServiceAtIndex(idx) {
+  const name = appState.services[idx].name;
+  const selectedAt = appState.selectedServices.indexOf(name);
+  if (selectedAt === -1) appState.selectedServices.push(name);
+  else appState.selectedServices.splice(selectedAt, 1);
+  highlightSelectedServices();
+  updateEmailPreview();
+}
+
+// one listener per chip list, so chips can come and go without being wired up again
+function listenForChipClicks() {
+  [
+    ["advisor-pills", ".advisor-chip", ".chip-name-btn", selectAdvisorByIndex],
+    ["service-chips", ".service-chip", ".service-chip", toggleServiceAtIndex],
+    ["template-variation-pills", ".chip", ".chip", function (idx) {
+      selectEmailTemplate(getTemplatesForMode(appState.mode)[idx].id);
+    }]
+  ].forEach(function (list) {
+    const container = byId(list[0]);
+    if (!container) {
+      return;
+    }
+    container.addEventListener("click", function (event) {
+      if (event.target.closest(list[2])) {
+        const idx = Array.prototype.indexOf.call(container.children, event.target.closest(list[1]));
+        if (idx !== -1) list[3](idx);
+      }
+    });
   });
 }
 
@@ -755,54 +827,6 @@ function renderTemplateVariationPills() {
   if (modeTemplates.length > 0 && !modeTemplates.some(function (t) { return t.id === appState.activeTemplateId; })) {
     appState.activeTemplateId = modeTemplates[0].id;
   } else if (modeTemplates.length === 0) {
-  highlightSelectedServices();
-  filterServiceChips();
-}
-
-function highlightSelectedServices() {
-  highlightChips(byId("service-chips"), function (i) {
-    return appState.selectedServices.includes(appState.services[i].name);
-  });
-}
-
-function filterServiceChips() {
-  const container = byId("service-chips");
-  if (!container) return;
-  const query = ((byId("service-search") || {}).value || "").trim().toLowerCase();
-  appState.services.forEach(function (service, i) {
-    container.children[i].classList.toggle("hidden", !service.name.toLowerCase().includes(query));
-  });
-}
-
-function toggleServiceAtIndex(idx) {
-  const name = appState.services[idx].name;
-  const selectedAt = appState.selectedServices.indexOf(name);
-  if (selectedAt === -1) appState.selectedServices.push(name);
-  else appState.selectedServices.splice(selectedAt, 1);
-  highlightSelectedServices();
-  updateEmailPreview();
-}
-
-// one listener per chip list, so chips can come and go without being wired up again
-function listenForChipClicks() {
-  [
-    ["advisor-pills", ".advisor-chip", ".chip-name-btn", selectAdvisorByIndex],
-    ["service-chips", ".service-chip", ".service-chip", toggleServiceAtIndex],
-    ["template-variation-pills", ".chip", ".chip", function (idx) {
-      selectEmailTemplate(getTemplatesForMode(appState.mode)[idx].id);
-    }]
-  ].forEach(function (list) {
-    const container = byId(list[0]);
-    if (!container) {
-      return;
-    }
-    container.addEventListener("click", function (event) {
-      if (event.target.closest(list[2])) {
-        const idx = Array.prototype.indexOf.call(container.children, event.target.closest(list[1]));
-        if (idx !== -1) list[3](idx);
-      }
-    });
-  });
     appState.activeTemplateId = "";
   }
   container.innerHTML = "";
@@ -810,19 +834,22 @@ function listenForChipClicks() {
     const button = document.createElement("button");
     button.type = "button";
     button.className = "chip";
-    if (template.id === appState.activeTemplateId) {
-      button.classList.add("active");
-    }
     button.textContent = template.name;
-    button.addEventListener("click", function () {
-      selectEmailTemplate(template.id);
-    });
     container.appendChild(button);
+  });
+  highlightActiveTemplate();
+}
+
+function highlightActiveTemplate() {
+  const modeTemplates = getTemplatesForMode(appState.mode);
+  highlightChips(byId("template-variation-pills"), function (i) {
+    return modeTemplates[i].id === appState.activeTemplateId;
   });
   updateSaveTemplateButtonLabel();
 }
 
 function renderCategoryOptions() {
+  if (skipHiddenSettingsList()) return;
   const list = byId("category-options");
   if (!list) return;
   list.innerHTML = "";
@@ -834,6 +861,7 @@ function renderCategoryOptions() {
 }
 
 function renderSettingsTemplateList() {
+  if (skipHiddenSettingsList()) return;
   const list = byId("settings-template-list");
   if (!list) return;
   const query = (byId("settings-template-search") || {}).value || "";
@@ -849,7 +877,6 @@ function renderSettingsTemplateList() {
     const actions = document.createElement("div");
     actions.className = "row-actions";
     [["use", function () {
-  if (skipHiddenSettingsList()) return;
       selectEmailTemplate(template.id);
       const modal = byId("settings-modal");
       if (modal) modal.classList.add("hidden");
@@ -861,7 +888,6 @@ function renderSettingsTemplateList() {
       renderTemplateManagement();
       updateEmailPreview();
     }]].forEach(function (action) {
-  if (skipHiddenSettingsList()) return;
       const button = document.createElement("button");
       button.type = "button";
       if (action[0] === "delete") {
@@ -880,6 +906,7 @@ function renderSettingsTemplateList() {
 }
 
 function renderSettingsServiceList() {
+  if (skipHiddenSettingsList()) return;
   const list = byId("settings-service-list");
   if (!list) return;
   const query = (byId("settings-service-search") || {}).value || "";
@@ -906,7 +933,6 @@ function renderSettingsServiceList() {
       appState.selectedServices = appState.selectedServices.map(function (selected) {
         if (selected === previousName) {
           return service.name;
-  if (skipHiddenSettingsList()) return;
         }
         return selected;
       });
@@ -929,7 +955,6 @@ function renderSettingsServiceList() {
       appState.selectedServices = appState.selectedServices.filter(function (name) { return name !== service.name; });
       saveSettingsToStorage();
       renderServiceManagement();
-      renderServiceChips();
       updateEmailPreview();
     });
     actions.appendChild(edit);
@@ -941,6 +966,7 @@ function renderSettingsServiceList() {
 }
 
 function renderSettingsCategoryList() {
+  if (skipHiddenSettingsList()) return;
   const list = byId("settings-category-list");
   if (!list) return;
   list.innerHTML = "";
@@ -966,7 +992,6 @@ function renderSettingsCategoryList() {
       });
       appState.categories = Array.from(new Set(appState.categories));
       appState.services.forEach(function (service) { if (service.category === category) service.category = replacement.trim(); });
-  if (skipHiddenSettingsList()) return;
       appState.templates.forEach(function (template) { if (template.category === category) template.category = replacement.trim(); });
       saveSettingsToStorage();
       renderTemplateManagement();
@@ -1046,10 +1071,12 @@ function selectEmailTemplate(templateId) {
   const template = appState.templates.find(function (item) { return item.id === templateId; });
   if (!template) return;
   const mode = inferTemplateMode(template);
+  const modeChanged = mode !== appState.mode;
   setActiveModeUi(mode);
   appState.activeTemplateId = templateId;
   appState.previewEdited = false;
-  renderTemplateVariationPills();
+  if (modeChanged) renderTemplateVariationPills();
+  else highlightActiveTemplate();
   updateEmailPreview();
   showToast("selected template: " + template.name + ".");
 }
@@ -3650,6 +3677,7 @@ function escapeHtml(rawStr) {
 
 // copy both the email text and the screenshot together so i can ctrl+v once in outlook
 async function copyRichEmailWithScreenshot() {
+  flushEmailPreview();
   const previewBody = byId("preview-body");
   let plainText = "";
   if (previewBody) {
@@ -3709,7 +3737,6 @@ function clearScreenshotPreview(statusMessage) {
 
   if (fileInput) {
     fileInput.value = "";
-  flushEmailPreview();
   }
   if (imgEl) {
     imgEl.src = "";
@@ -3749,10 +3776,7 @@ function resetCallForm() {
   }
 
   appState.selectedServices = [];
-  const serviceButtons = document.querySelectorAll(".service-chip");
-  for (let i = 0; i < serviceButtons.length; i++) {
-    serviceButtons[i].classList.remove("active");
-  }
+  highlightSelectedServices();
 
   clearScreenshotPreview("waiting for paste (ctrl+v)...");
 
@@ -3769,11 +3793,12 @@ function resetCallForm() {
 // hook up all the buttons and inputs once the page loads
 function initializeDashboardEvents() {
   loadSavedSettings();
+  listenForChipClicks();
   if (appState.advisors.length > 0) {
-    selectAdvisorByIndex(0);
-  } else {
-    renderAdvisorPills();
+    appState.selectedAdvisorIndex = 0;
+    setValue(byId("advisor-name-input"), appState.advisors[0].name);
   }
+  renderAdvisorPills();
   renderSettingsAdvisorList();
   renderTemplateManagement();
   renderServiceManagement();
@@ -3801,7 +3826,7 @@ function initializeDashboardEvents() {
   }
 
   const serviceSearch = byId("service-search");
-  if (serviceSearch) serviceSearch.addEventListener("input", renderServiceChips);
+  if (serviceSearch) serviceSearch.addEventListener("input", filterServiceChips);
 
   const rawOcrToggle = byId("raw-ocr-toggle");
   if (rawOcrToggle) {
@@ -3829,6 +3854,7 @@ function initializeDashboardEvents() {
 
   const saveTemplateBtn = byId("save-template-btn");
   if (saveTemplateBtn) saveTemplateBtn.addEventListener("click", function () {
+    flushEmailPreview();
     const active = getActiveTemplate();
     const template = {
       id: "",
@@ -3886,7 +3912,6 @@ function initializeDashboardEvents() {
     if (appState.closeModalAfterTemplateSave) {
       const settingsModalEl = byId("settings-modal");
       if (settingsModalEl) settingsModalEl.classList.add("hidden");
-    flushEmailPreview();
       appState.closeModalAfterTemplateSave = false;
     }
     renderTemplateManagement();
@@ -3959,7 +3984,7 @@ function initializeDashboardEvents() {
           const helper = byId("vin-helper-text");
           setText(helper, last7.length > 0 ? "awp last 7 digits: " + last7 : "paste full vin or 7 chars for awp");
         }
-        updateEmailPreview();
+        scheduleEmailPreview();
       });
     }
   }
@@ -4013,7 +4038,7 @@ function initializeDashboardEvents() {
       const formatted = formatPhoneNumber(customerPhoneInput.value);
       if (formatted !== "") {
         customerPhoneInput.value = formatted;
-        scheduleEmailPreview();
+        updateEmailPreview();
       }
     };
     customerPhoneInput.addEventListener("blur", normalizePhoneField);
@@ -4121,6 +4146,7 @@ function initializeDashboardEvents() {
   const copySubjectBtn = byId("copy-subject-btn");
   if (copySubjectBtn) {
     copySubjectBtn.addEventListener("click", async function () {
+      flushEmailPreview();
       const subjEl = byId("preview-subject");
       if (subjEl) {
         await navigator.clipboard.writeText(subjEl.value);
@@ -4139,6 +4165,7 @@ function initializeDashboardEvents() {
   const copyPlainBtn = byId("copy-plain-body-btn");
   if (copyPlainBtn) {
     copyPlainBtn.addEventListener("click", async function () {
+      flushEmailPreview();
       const bodyEl = byId("preview-body");
       if (bodyEl) {
         await navigator.clipboard.writeText(bodyEl.value);
@@ -4150,6 +4177,7 @@ function initializeDashboardEvents() {
   const openMailtoBtn = byId("open-mailto-btn");
   if (openMailtoBtn) {
     openMailtoBtn.addEventListener("click", function () {
+      flushEmailPreview();
       const subjEl = byId("preview-subject");
       const bodyEl = byId("preview-body");
 
@@ -4178,7 +4206,6 @@ function initializeDashboardEvents() {
         document.body.classList.add("dark-theme");
         themeToggleBtn.textContent = "light mode";
         localStorage.setItem(STORAGE_KEYS.THEME, "dark");
-      flushEmailPreview();
       } else {
         document.body.classList.remove("dark-theme");
         document.body.classList.add("light-theme");
@@ -4206,7 +4233,6 @@ function initializeDashboardEvents() {
       updateEmailPreview();
       settingsModal.classList.add("hidden");
       showToast("saved advisor directory and signature settings.");
-      flushEmailPreview();
     });
   }
 
@@ -4325,6 +4351,13 @@ function initializeDashboardEvents() {
     if (event.altKey && (event.key === "r" || event.key === "R")) {
       event.preventDefault();
       resetCallForm();
+    }
+  });
+
+  // don't lose an edit that is still waiting to be written when the window closes
+  window.addEventListener("pagehide", function () {
+    if (usbSyncTimer !== 0) {
+      postConfigToUsbServer(true);
     }
   });
 
