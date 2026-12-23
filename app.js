@@ -200,6 +200,51 @@ let activeScreenshotFileReader = null;
 let activeScreenshotOcrRun = null;
 let screenshotOcrTermination = Promise.resolve();
 
+const elementCache = new Map();
+let modeButtonCache = null;
+
+// the page's elements never get replaced, so each one is only looked up once
+function byId(id) {
+  let element = elementCache.get(id);
+  if (!element) {
+    element = document.getElementById(id);
+    if (element) {
+      elementCache.set(id, element);
+    }
+  }
+  return element || null;
+}
+
+function getModeButtons() {
+  if (modeButtonCache === null) {
+    modeButtonCache = document.querySelectorAll(".mode-btn");
+  }
+  return modeButtonCache;
+}
+
+// skip the write when nothing changed, so the browser has nothing to redraw
+function setValue(element, value) {
+  if (element && element.value !== value) {
+    element.value = value;
+  }
+}
+
+function setText(element, text) {
+  if (element && element.textContent !== text) {
+    element.textContent = text;
+  }
+}
+
+// move the highlight between chips without rebuilding them
+function highlightChips(container, isActive) {
+  if (!container) {
+    return;
+  }
+  for (let i = 0; i < container.children.length; i++) {
+    container.children[i].classList.toggle("active", isActive(i));
+  }
+}
+
 // check whether we are running from the local usb server
 function isLocalUsbServer() {
   if (window.location.protocol !== "http:" && window.location.protocol !== "https:") {
@@ -255,7 +300,7 @@ function applyConfigObject(cfg) {
 
 // update usb sync note inside the settings popup
 function setUsbSyncStatus(text) {
-  const statusEl = document.getElementById("usb-sync-status");
+  const statusEl = byId("usb-sync-status");
   if (statusEl) {
     statusEl.textContent = text;
   }
@@ -298,7 +343,7 @@ function loadSavedSettings() {
   if (savedTheme === "light") {
     document.body.classList.remove("dark-theme");
     document.body.classList.add("light-theme");
-    const themeBtn = document.getElementById("theme-toggle-btn");
+    const themeBtn = byId("theme-toggle-btn");
     if (themeBtn) {
       themeBtn.textContent = "dark mode";
     }
@@ -352,7 +397,7 @@ function selectAdvisorByIndex(idx) {
   }
   const advisor = appState.advisors[idx];
   appState.selectedAdvisorIndex = idx;
-  const nameInput = document.getElementById("advisor-name-input");
+  const nameInput = byId("advisor-name-input");
   if (nameInput) {
     nameInput.value = advisor.name;
   }
@@ -379,7 +424,7 @@ function addOrSelectAdvisorByName(rawName) {
 
   appState.advisors.push({ name: trimmed, email: "" });
   appState.selectedAdvisorIndex = appState.advisors.length - 1;
-  const nameInput = document.getElementById("advisor-name-input");
+  const nameInput = byId("advisor-name-input");
   if (nameInput) {
     nameInput.value = trimmed;
   }
@@ -400,13 +445,13 @@ function removeAdvisorAtIndex(idx) {
   if (appState.selectedAdvisorIndex === idx) {
     if (appState.advisors.length > 0) {
       appState.selectedAdvisorIndex = Math.min(idx, appState.advisors.length - 1);
-      const nameInput = document.getElementById("advisor-name-input");
+      const nameInput = byId("advisor-name-input");
       if (nameInput) {
         nameInput.value = appState.advisors[appState.selectedAdvisorIndex].name;
       }
     } else {
       appState.selectedAdvisorIndex = -1;
-      const nameInput = document.getElementById("advisor-name-input");
+      const nameInput = byId("advisor-name-input");
       if (nameInput) {
         nameInput.value = "";
       }
@@ -442,7 +487,7 @@ function updateAdvisorNameAtIndex(idx, rawName) {
 
   appState.advisors[idx].name = trimmed;
   if (appState.selectedAdvisorIndex === idx) {
-    const nameInput = document.getElementById("advisor-name-input");
+    const nameInput = byId("advisor-name-input");
     if (nameInput) {
       nameInput.value = trimmed;
     }
@@ -476,7 +521,7 @@ async function syncConfigFromUsbServer() {
       localStorage.setItem(STORAGE_KEYS.SERVICES, JSON.stringify(appState.services));
       localStorage.setItem(STORAGE_KEYS.CATEGORIES, JSON.stringify(appState.categories));
 
-      const sigInput = document.getElementById("signature-input");
+      const sigInput = byId("signature-input");
       if (sigInput) {
         sigInput.value = appState.signature;
       }
@@ -532,7 +577,7 @@ function saveSettingsToStorage() {
 
 // update the little status bar at the bottom right
 function showToast(messageText) {
-  const toastEl = document.getElementById("toast-message");
+  const toastEl = byId("toast-message");
   if (!toastEl) {
     return;
   }
@@ -541,7 +586,7 @@ function showToast(messageText) {
 
 // build the advisor pills for quick selection
 function renderAdvisorPills() {
-  const container = document.getElementById("advisor-pills");
+  const container = byId("advisor-pills");
   if (!container) {
     return;
   }
@@ -570,7 +615,7 @@ function renderAdvisorPills() {
 
 // show my saved advisors inside the settings popup so i can delete or add people
 function renderSettingsAdvisorList() {
-  const listEl = document.getElementById("settings-advisor-list");
+  const listEl = byId("settings-advisor-list");
   if (!listEl) {
     return;
   }
@@ -610,8 +655,8 @@ function renderSettingsAdvisorList() {
 }
 
 function renderServiceChips() {
-  const container = document.getElementById("service-chips");
-  const query = (document.getElementById("service-search") || {}).value || "";
+  const container = byId("service-chips");
+  const query = (byId("service-search") || {}).value || "";
   if (!container) return;
   container.innerHTML = "";
   appState.services.filter(function (service) {
@@ -650,7 +695,7 @@ function getActiveTemplate() {
 
 // keep the save button label matched to whichever template is currently selected
 function updateSaveTemplateButtonLabel() {
-  const btn = document.getElementById("save-template-btn");
+  const btn = byId("save-template-btn");
   if (!btn) return;
   const active = getActiveTemplate();
   if (active) {
@@ -662,11 +707,11 @@ function updateSaveTemplateButtonLabel() {
 
 function setActiveModeUi(mode) {
   appState.mode = mode;
-  const modeButtons = document.querySelectorAll(".mode-btn");
+  const modeButtons = getModeButtons();
   for (let i = 0; i < modeButtons.length; i++) {
     modeButtons[i].classList.toggle("active", modeButtons[i].getAttribute("data-mode") === mode);
   }
-  const notesLabel = document.getElementById("custom-notes-label");
+  const notesLabel = byId("custom-notes-label");
   if (notesLabel) {
     if (mode === "quote") {
       notesLabel.textContent = "additional service details / quote notes";
@@ -679,7 +724,7 @@ function setActiveModeUi(mode) {
 }
 
 function renderTemplateVariationPills() {
-  const container = document.getElementById("template-variation-pills");
+  const container = byId("template-variation-pills");
   if (!container) return;
   const modeTemplates = getTemplatesForMode(appState.mode);
   if (modeTemplates.length > 0 && !modeTemplates.some(function (t) { return t.id === appState.activeTemplateId; })) {
@@ -705,7 +750,7 @@ function renderTemplateVariationPills() {
 }
 
 function renderCategoryOptions() {
-  const list = document.getElementById("category-options");
+  const list = byId("category-options");
   if (!list) return;
   list.innerHTML = "";
   appState.categories.forEach(function (category) {
@@ -716,9 +761,9 @@ function renderCategoryOptions() {
 }
 
 function renderSettingsTemplateList() {
-  const list = document.getElementById("settings-template-list");
+  const list = byId("settings-template-list");
   if (!list) return;
-  const query = (document.getElementById("settings-template-search") || {}).value || "";
+  const query = (byId("settings-template-search") || {}).value || "";
   list.innerHTML = "";
   appState.templates.filter(function (template) {
     const modeLabel = formatModeLabel(inferTemplateMode(template));
@@ -732,7 +777,7 @@ function renderSettingsTemplateList() {
     actions.className = "row-actions";
     [["use", function () {
       selectEmailTemplate(template.id);
-      const modal = document.getElementById("settings-modal");
+      const modal = byId("settings-modal");
       if (modal) modal.classList.add("hidden");
     }], ["edit", function () { openTemplateEditor(template); }], ["delete", function () {
       if (!window.confirm("Delete template ‘" + template.name + "’?")) return;
@@ -760,9 +805,9 @@ function renderSettingsTemplateList() {
 }
 
 function renderSettingsServiceList() {
-  const list = document.getElementById("settings-service-list");
+  const list = byId("settings-service-list");
   if (!list) return;
-  const query = (document.getElementById("settings-service-search") || {}).value || "";
+  const query = (byId("settings-service-search") || {}).value || "";
   list.innerHTML = "";
   appState.services.filter(function (service) {
     return (service.name + " " + service.category).toLowerCase().includes(query.trim().toLowerCase());
@@ -820,7 +865,7 @@ function renderSettingsServiceList() {
 }
 
 function renderSettingsCategoryList() {
-  const list = document.getElementById("settings-category-list");
+  const list = byId("settings-category-list");
   if (!list) return;
   list.innerHTML = "";
   appState.categories.forEach(function (category) {
@@ -884,41 +929,41 @@ function renderServiceManagement() {
 }
 
 function openTemplateEditor(template, options) {
-  const modal = document.getElementById("settings-modal");
+  const modal = byId("settings-modal");
   if (modal) modal.classList.remove("hidden");
-  const editor = document.getElementById("template-editor");
+  const editor = byId("template-editor");
   if (!editor) return;
   appState.closeModalAfterTemplateSave = Boolean(options && options.closeModalOnSave);
   appState.editingTemplateId = "";
   if (template) {
     appState.editingTemplateId = template.id || "";
   }
-  const saveAsNewBtn = document.getElementById("save-as-new-template-btn");
+  const saveAsNewBtn = byId("save-as-new-template-btn");
   if (saveAsNewBtn) {
     saveAsNewBtn.classList.toggle("hidden", appState.editingTemplateId === "");
   }
-  document.getElementById("template-name-input").value = "";
+  byId("template-name-input").value = "";
   if (template) {
-    document.getElementById("template-name-input").value = template.name || "";
+    byId("template-name-input").value = template.name || "";
   }
-  const modeSelect = document.getElementById("template-mode-input");
+  const modeSelect = byId("template-mode-input");
   if (modeSelect) {
     modeSelect.value = appState.mode || "quote";
     if (template) {
       modeSelect.value = inferTemplateMode(template);
     }
   }
-  document.getElementById("template-subject-input").value = "";
-  document.getElementById("template-body-input").value = "";
+  byId("template-subject-input").value = "";
+  byId("template-body-input").value = "";
   if (template) {
-    document.getElementById("template-subject-input").value = template.subject || "";
-    document.getElementById("template-body-input").value = template.body || "";
+    byId("template-subject-input").value = template.subject || "";
+    byId("template-body-input").value = template.body || "";
   }
   editor.classList.remove("hidden");
   if (typeof editor.scrollIntoView === "function") {
     editor.scrollIntoView({ behavior: "smooth", block: "nearest" });
   }
-  document.getElementById("template-name-input").focus();
+  byId("template-name-input").focus();
 }
 
 function selectEmailTemplate(templateId) {
@@ -954,11 +999,11 @@ function replaceWholeWord(text, word, replacement) {
 
 // swap live call details back into placeholders so advisor and problem never get hardcoded
 function makeReusableTemplateText(value, isSubject) {
-  const custNumEl = document.getElementById("customer-number");
-  const custNameEl = document.getElementById("customer-name");
-  const custPhoneEl = document.getElementById("customer-phone");
-  const custVinEl = document.getElementById("customer-vin");
-  const advisorEl = document.getElementById("advisor-name-input");
+  const custNumEl = byId("customer-number");
+  const custNameEl = byId("customer-name");
+  const custPhoneEl = byId("customer-phone");
+  const custVinEl = byId("customer-vin");
+  const advisorEl = byId("advisor-name-input");
 
   let custNum = "";
   let custName = "";
@@ -1037,7 +1082,7 @@ function makeReusableTemplateText(value, isSubject) {
 
 // combine whatever service chips i clicked with my custom notes box
 function getRequestedServicesText() {
-  const customNotesInput = document.getElementById("custom-notes");
+  const customNotesInput = byId("custom-notes");
   let customText = "";
   if (customNotesInput) {
     customText = customNotesInput.value.trim();
@@ -1063,11 +1108,11 @@ function getRequestedServicesText() {
 
 // put together the subject line and email body live as i type
 function updateEmailPreview() {
-  const advisorNameEl = document.getElementById("advisor-name-input");
-  const customerNameEl = document.getElementById("customer-name");
-  const customerPhoneEl = document.getElementById("customer-phone");
-  const customerNumberEl = document.getElementById("customer-number");
-  const customerVinEl = document.getElementById("customer-vin");
+  const advisorNameEl = byId("advisor-name-input");
+  const customerNameEl = byId("customer-name");
+  const customerPhoneEl = byId("customer-phone");
+  const customerNumberEl = byId("customer-number");
+  const customerVinEl = byId("customer-vin");
 
   let advisorName = "[Service Advisor]";
   if (advisorNameEl && advisorNameEl.value.trim() !== "") {
@@ -1134,8 +1179,8 @@ function updateEmailPreview() {
     bodyLines.push(appState.signature);
   }
 
-  const previewSubject = document.getElementById("preview-subject");
-  const previewBody = document.getElementById("preview-body");
+  const previewSubject = byId("preview-subject");
+  const previewBody = byId("preview-body");
   let previewSubjectValue = subjectLine;
   let previewBodyValue = bodyLines.join("\n");
   const modeTemplates = getTemplatesForMode(appState.mode);
@@ -2475,7 +2520,7 @@ function applyExtractedFields(fields, options) {
   const clearPrevious = Boolean(options && options.clearPrevious);
   let matchedCount = 0;
   Object.keys(targets).forEach(function (id) {
-    const input = document.getElementById(id);
+    const input = byId(id);
     if (!input) {
       return;
     }
@@ -2487,7 +2532,7 @@ function applyExtractedFields(fields, options) {
     }
   });
 
-  const vinHelper = document.getElementById("vin-helper-text");
+  const vinHelper = byId("vin-helper-text");
   if (vinHelper && fields.vin !== "") {
     vinHelper.textContent = "awp last 7 digits: " + extractLast7Vin(fields.vin);
   } else if (vinHelper && clearPrevious) {
@@ -2528,18 +2573,18 @@ function handleScreenshotBlob(blob) {
     reader.onerror = null;
     const dataUrl = event.target.result;
     if (typeof dataUrl !== "string" || dataUrl === "") {
-      const statusText = document.getElementById("ocr-status-text");
+      const statusText = byId("ocr-status-text");
       if (statusText) statusText.textContent = "could not read screenshot. please try again.";
       showToast("could not read screenshot. please try again.");
       return;
     }
     appState.screenshotDataUrl = dataUrl;
-    const imgEl = document.getElementById("screenshot-img");
-    const previewWrap = document.getElementById("screenshot-preview-wrap");
-    const placeholder = document.getElementById("paste-placeholder");
-    const ocrBtn = document.getElementById("run-ocr-btn");
-    const clearBtn = document.getElementById("clear-screenshot-btn");
-    const statusText = document.getElementById("ocr-status-text");
+    const imgEl = byId("screenshot-img");
+    const previewWrap = byId("screenshot-preview-wrap");
+    const placeholder = byId("paste-placeholder");
+    const ocrBtn = byId("run-ocr-btn");
+    const clearBtn = byId("clear-screenshot-btn");
+    const statusText = byId("ocr-status-text");
 
     if (imgEl) {
       imgEl.src = appState.screenshotDataUrl;
@@ -2569,7 +2614,7 @@ function handleScreenshotBlob(blob) {
     activeScreenshotFileReader = null;
     reader.onload = null;
     reader.onerror = null;
-    const statusText = document.getElementById("ocr-status-text");
+    const statusText = byId("ocr-status-text");
     if (statusText) statusText.textContent = "could not read screenshot. please try again.";
     showToast("could not read screenshot. please try again.");
   };
@@ -2582,7 +2627,7 @@ function handleScreenshotBlob(blob) {
     reader.onload = null;
     reader.onerror = null;
     console.error("Could not read screenshot image.", err);
-    const statusText = document.getElementById("ocr-status-text");
+    const statusText = byId("ocr-status-text");
     if (statusText) statusText.textContent = "could not read screenshot. please try again.";
     showToast("could not read screenshot. please try again.");
   }
@@ -3280,8 +3325,8 @@ async function runScreenshotOcr() {
   }
 
   const screenshotDataUrl = appState.screenshotDataUrl;
-  const statusText = document.getElementById("ocr-status-text");
-  const ocrBtn = document.getElementById("run-ocr-btn");
+  const statusText = byId("ocr-status-text");
+  const ocrBtn = byId("run-ocr-btn");
   const previousTermination = cancelScreenshotOcr();
   const run = {
     worker: null,
@@ -3477,8 +3522,8 @@ async function runScreenshotOcr() {
 
 // show or hide the raw ocr text so misreads are easy to check
 function setRawOcrOpen(isOpen) {
-  const toggle = document.getElementById("raw-ocr-toggle");
-  const panel = document.getElementById("raw-ocr-panel");
+  const toggle = byId("raw-ocr-toggle");
+  const panel = byId("raw-ocr-panel");
   if (toggle && panel) {
     toggle.setAttribute("aria-expanded", String(isOpen));
     panel.classList.toggle("hidden", !isOpen);
@@ -3486,8 +3531,8 @@ function setRawOcrOpen(isOpen) {
 }
 
 function setRawOcrText(text) {
-  const output = document.getElementById("raw-ocr-text");
-  const toggle = document.getElementById("raw-ocr-toggle");
+  const output = byId("raw-ocr-text");
+  const toggle = byId("raw-ocr-toggle");
   if (output) {
     output.value = text;
   }
@@ -3510,7 +3555,7 @@ function escapeHtml(rawStr) {
 
 // copy both the email text and the screenshot together so i can ctrl+v once in outlook
 async function copyRichEmailWithScreenshot() {
-  const previewBody = document.getElementById("preview-body");
+  const previewBody = byId("preview-body");
   let plainText = "";
   if (previewBody) {
     plainText = previewBody.value;
@@ -3559,13 +3604,13 @@ function clearScreenshotPreview(statusMessage) {
   cancelScreenshotOcr();
   setRawOcrText("");
   appState.screenshotDataUrl = "";
-  const imgEl = document.getElementById("screenshot-img");
-  const previewWrap = document.getElementById("screenshot-preview-wrap");
-  const placeholder = document.getElementById("paste-placeholder");
-  const ocrBtn = document.getElementById("run-ocr-btn");
-  const clearBtn = document.getElementById("clear-screenshot-btn");
-  const fileInput = document.getElementById("file-upload-input");
-  const statusText = document.getElementById("ocr-status-text");
+  const imgEl = byId("screenshot-img");
+  const previewWrap = byId("screenshot-preview-wrap");
+  const placeholder = byId("paste-placeholder");
+  const ocrBtn = byId("run-ocr-btn");
+  const clearBtn = byId("clear-screenshot-btn");
+  const fileInput = byId("file-upload-input");
+  const statusText = byId("ocr-status-text");
 
   if (fileInput) {
     fileInput.value = "";
@@ -3601,7 +3646,7 @@ function resetCallForm() {
   ];
 
   for (let i = 0; i < fieldIds.length; i++) {
-    const el = document.getElementById(fieldIds[i]);
+    const el = byId(fieldIds[i]);
     if (el) {
       el.value = "";
     }
@@ -3615,7 +3660,7 @@ function resetCallForm() {
 
   clearScreenshotPreview("waiting for paste (ctrl+v)...");
 
-  const vinHelper = document.getElementById("vin-helper-text");
+  const vinHelper = byId("vin-helper-text");
   if (vinHelper) {
     vinHelper.textContent = "paste full vin or 7 chars for awp";
   }
@@ -3637,13 +3682,13 @@ function initializeDashboardEvents() {
   renderTemplateManagement();
   renderServiceManagement();
 
-  const sigInput = document.getElementById("signature-input");
+  const sigInput = byId("signature-input");
   if (sigInput) {
     sigInput.value = appState.signature;
   }
 
   // switching between price quote, status update, and callback
-  const modeButtons = document.querySelectorAll(".mode-btn");
+  const modeButtons = getModeButtons();
   for (let i = 0; i < modeButtons.length; i++) {
     modeButtons[i].addEventListener("click", function () {
       const nextMode = modeButtons[i].getAttribute("data-mode");
@@ -3659,42 +3704,42 @@ function initializeDashboardEvents() {
     });
   }
 
-  const serviceSearch = document.getElementById("service-search");
+  const serviceSearch = byId("service-search");
   if (serviceSearch) serviceSearch.addEventListener("input", renderServiceChips);
 
-  const rawOcrToggle = document.getElementById("raw-ocr-toggle");
+  const rawOcrToggle = byId("raw-ocr-toggle");
   if (rawOcrToggle) {
     rawOcrToggle.addEventListener("click", function () {
       setRawOcrOpen(rawOcrToggle.getAttribute("aria-expanded") !== "true");
     });
   }
-  const copyRawOcrBtn = document.getElementById("copy-raw-ocr-btn");
+  const copyRawOcrBtn = byId("copy-raw-ocr-btn");
   if (copyRawOcrBtn) {
     copyRawOcrBtn.addEventListener("click", async function () {
-      await navigator.clipboard.writeText(document.getElementById("raw-ocr-text").value);
+      await navigator.clipboard.writeText(byId("raw-ocr-text").value);
       showToast("copied raw ocr text.");
     });
   }
 
-  const quickAddAdvisorBtn = document.getElementById("quick-add-advisor-btn");
+  const quickAddAdvisorBtn = byId("quick-add-advisor-btn");
   if (quickAddAdvisorBtn) {
     quickAddAdvisorBtn.addEventListener("click", function () {
-      const nameEl = document.getElementById("advisor-name-input");
+      const nameEl = byId("advisor-name-input");
       if (nameEl) {
         addOrSelectAdvisorByName(nameEl.value);
       }
     });
   }
 
-  const saveTemplateBtn = document.getElementById("save-template-btn");
+  const saveTemplateBtn = byId("save-template-btn");
   if (saveTemplateBtn) saveTemplateBtn.addEventListener("click", function () {
     const active = getActiveTemplate();
     const template = {
       id: "",
       mode: appState.mode,
       name: "",
-      subject: makeReusableTemplateText(document.getElementById("preview-subject").value, true),
-      body: makeReusableTemplateText(document.getElementById("preview-body").value, false)
+      subject: makeReusableTemplateText(byId("preview-subject").value, true),
+      body: makeReusableTemplateText(byId("preview-body").value, false)
     };
     if (active) {
       template.id = active.id;
@@ -3703,19 +3748,19 @@ function initializeDashboardEvents() {
     }
     openTemplateEditor(template, { closeModalOnSave: true });
   });
-  const newTemplateBtn = document.getElementById("new-template-btn");
+  const newTemplateBtn = byId("new-template-btn");
   if (newTemplateBtn) newTemplateBtn.addEventListener("click", function () {
     openTemplateEditor({ id: "", mode: appState.mode, name: "", subject: "", body: "" });
   });
-  const templateListSearch = document.getElementById("settings-template-search");
+  const templateListSearch = byId("settings-template-search");
   if (templateListSearch) templateListSearch.addEventListener("input", renderSettingsTemplateList);
-  const serviceListSearch = document.getElementById("settings-service-search");
+  const serviceListSearch = byId("settings-service-search");
   if (serviceListSearch) serviceListSearch.addEventListener("input", renderSettingsServiceList);
 
   function persistTemplateFromEditor(forceNew) {
-    const name = document.getElementById("template-name-input").value.trim();
+    const name = byId("template-name-input").value.trim();
     if (!name) { showToast("enter a template name."); return; }
-    const modeSelect = document.getElementById("template-mode-input");
+    const modeSelect = byId("template-mode-input");
     let mode = appState.mode || "quote";
     if (modeSelect) {
       mode = modeSelect.value;
@@ -3725,8 +3770,8 @@ function initializeDashboardEvents() {
       id: "template-" + Date.now(),
       mode: mode,
       name: name,
-      subject: document.getElementById("template-subject-input").value,
-      body: document.getElementById("template-body-input").value
+      subject: byId("template-subject-input").value,
+      body: byId("template-body-input").value
     };
     if (useExistingId) {
       template.id = appState.editingTemplateId;
@@ -3741,9 +3786,9 @@ function initializeDashboardEvents() {
     appState.activeTemplateId = template.id;
     appState.previewEdited = false;
     saveSettingsToStorage();
-    document.getElementById("template-editor").classList.add("hidden");
+    byId("template-editor").classList.add("hidden");
     if (appState.closeModalAfterTemplateSave) {
-      const settingsModalEl = document.getElementById("settings-modal");
+      const settingsModalEl = byId("settings-modal");
       if (settingsModalEl) settingsModalEl.classList.add("hidden");
       appState.closeModalAfterTemplateSave = false;
     }
@@ -3752,27 +3797,27 @@ function initializeDashboardEvents() {
     showToast("saved template: " + name + ".");
   }
 
-  const saveTemplateEditorBtn = document.getElementById("save-template-editor-btn");
+  const saveTemplateEditorBtn = byId("save-template-editor-btn");
   if (saveTemplateEditorBtn) saveTemplateEditorBtn.addEventListener("click", function () {
     persistTemplateFromEditor(false);
   });
-  const saveAsNewTemplateBtn = document.getElementById("save-as-new-template-btn");
+  const saveAsNewTemplateBtn = byId("save-as-new-template-btn");
   if (saveAsNewTemplateBtn) saveAsNewTemplateBtn.addEventListener("click", function () {
     persistTemplateFromEditor(true);
   });
-  const cancelTemplateEditorBtn = document.getElementById("cancel-template-editor-btn");
+  const cancelTemplateEditorBtn = byId("cancel-template-editor-btn");
   if (cancelTemplateEditorBtn) cancelTemplateEditorBtn.addEventListener("click", function () {
-    document.getElementById("template-editor").classList.add("hidden");
+    byId("template-editor").classList.add("hidden");
     if (appState.closeModalAfterTemplateSave) {
-      const settingsModalEl = document.getElementById("settings-modal");
+      const settingsModalEl = byId("settings-modal");
       if (settingsModalEl) settingsModalEl.classList.add("hidden");
       appState.closeModalAfterTemplateSave = false;
     }
   });
-  const addServiceBtn = document.getElementById("add-service-btn");
+  const addServiceBtn = byId("add-service-btn");
   if (addServiceBtn) addServiceBtn.addEventListener("click", function () {
-    const nameInput = document.getElementById("new-service-name");
-    const categoryInput = document.getElementById("new-service-category");
+    const nameInput = byId("new-service-name");
+    const categoryInput = byId("new-service-category");
     const name = nameInput.value.trim();
     if (!name) { showToast("enter a service or problem."); return; }
     const category = categoryInput.value.trim() || "Other";
@@ -3785,9 +3830,9 @@ function initializeDashboardEvents() {
     renderTemplateManagement();
     showToast("added service or problem: " + name + ".");
   });
-  const addCategoryBtn = document.getElementById("add-category-btn");
+  const addCategoryBtn = byId("add-category-btn");
   if (addCategoryBtn) addCategoryBtn.addEventListener("click", function () {
-    const input = document.getElementById("new-category-name");
+    const input = byId("new-category-name");
     const category = input.value.trim();
     if (!category) { showToast("enter a category name."); return; }
     if (!appState.categories.some(function (item) { return item.toLowerCase() === category.toLowerCase(); })) appState.categories.push(category);
@@ -3808,13 +3853,13 @@ function initializeDashboardEvents() {
   ];
 
   for (let i = 0; i < liveFieldIds.length; i++) {
-    const inputEl = document.getElementById(liveFieldIds[i]);
+    const inputEl = byId(liveFieldIds[i]);
     if (inputEl) {
       inputEl.addEventListener("input", function () {
         appState.previewEdited = false;
         if (liveFieldIds[i] === "customer-vin") {
           const last7 = extractLast7Vin(inputEl.value);
-          const helper = document.getElementById("vin-helper-text");
+          const helper = byId("vin-helper-text");
           if (helper) {
             if (last7.length > 0) {
               helper.textContent = "awp last 7 digits: " + last7;
@@ -3829,18 +3874,18 @@ function initializeDashboardEvents() {
   }
 
   ["preview-subject", "preview-body"].forEach(function (id) {
-    const input = document.getElementById(id);
+    const input = byId(id);
     if (input) input.addEventListener("input", function () { appState.previewEdited = true; });
   });
 
   // auto-split variable-length customer # when pasted or typed onto the customer name box
-  const customerNameInput = document.getElementById("customer-name");
+  const customerNameInput = byId("customer-name");
   if (customerNameInput) {
     const splitNameField = function () {
       const parsed = splitNameAndCustomerNumber(customerNameInput.value, { isLabeled: true });
       if (parsed.customerNumber !== "") {
         customerNameInput.value = parsed.name;
-        const custNumEl = document.getElementById("customer-number");
+        const custNumEl = byId("customer-number");
         if (custNumEl) {
           custNumEl.value = parsed.customerNumber;
         }
@@ -3855,7 +3900,7 @@ function initializeDashboardEvents() {
   }
 
   // clean brackets, spaces, or # pasted directly into the customer # box
-  const customerNumberInput = document.getElementById("customer-number");
+  const customerNumberInput = byId("customer-number");
   if (customerNumberInput) {
     const normalizeCustomerNumberField = function () {
       const cleaned = cleanCustomerNumberToken(customerNumberInput.value);
@@ -3871,7 +3916,7 @@ function initializeDashboardEvents() {
   }
 
   // auto-format raw or bracketed phone numbers typed or pasted into phone box
-  const customerPhoneInput = document.getElementById("customer-phone");
+  const customerPhoneInput = byId("customer-phone");
   if (customerPhoneInput) {
     const normalizePhoneField = function () {
       const formatted = formatPhoneNumber(customerPhoneInput.value);
@@ -3887,13 +3932,13 @@ function initializeDashboardEvents() {
   }
 
   // clean up hyphens/spaces/ocr lookalikes pasted into the vin box
-  const customerVinInput = document.getElementById("customer-vin");
+  const customerVinInput = byId("customer-vin");
   if (customerVinInput) {
     const normalizeVinField = function () {
       const cleaned = normalizeVinCandidate(customerVinInput.value, true);
       if (cleaned !== "") {
         customerVinInput.value = cleaned;
-        const helper = document.getElementById("vin-helper-text");
+        const helper = byId("vin-helper-text");
         if (helper) {
           helper.textContent = "awp last 7 digits: " + extractLast7Vin(cleaned);
         }
@@ -3907,10 +3952,10 @@ function initializeDashboardEvents() {
   }
 
   // button to copy just the last 7 of the vin for awp
-  const copyLast7Btn = document.getElementById("copy-last7-btn");
+  const copyLast7Btn = byId("copy-last7-btn");
   if (copyLast7Btn) {
     copyLast7Btn.addEventListener("click", async function () {
-      const vinEl = document.getElementById("customer-vin");
+      const vinEl = byId("customer-vin");
       if (!vinEl || vinEl.value.trim() === "") {
         showToast("enter a vin first to copy last 7 digits.");
         return;
@@ -3957,7 +4002,7 @@ function initializeDashboardEvents() {
   });
 
   // manual image upload if i pick a file instead of pasting
-  const fileUploadInput = document.getElementById("file-upload-input");
+  const fileUploadInput = byId("file-upload-input");
   if (fileUploadInput) {
     fileUploadInput.addEventListener("change", function (event) {
       if (event.target.files && event.target.files[0]) {
@@ -3967,14 +4012,14 @@ function initializeDashboardEvents() {
   }
 
   // ocr scan and remove screenshot buttons
-  const runOcrBtn = document.getElementById("run-ocr-btn");
+  const runOcrBtn = byId("run-ocr-btn");
   if (runOcrBtn) {
     runOcrBtn.addEventListener("click", function () {
       runScreenshotOcr();
     });
   }
 
-  const clearScreenshotBtn = document.getElementById("clear-screenshot-btn");
+  const clearScreenshotBtn = byId("clear-screenshot-btn");
   if (clearScreenshotBtn) {
     clearScreenshotBtn.addEventListener("click", function () {
       clearScreenshotPreview("screenshot removed.");
@@ -3982,10 +4027,10 @@ function initializeDashboardEvents() {
   }
 
   // buttons for copying subject line, body, and opening mailto
-  const copySubjectBtn = document.getElementById("copy-subject-btn");
+  const copySubjectBtn = byId("copy-subject-btn");
   if (copySubjectBtn) {
     copySubjectBtn.addEventListener("click", async function () {
-      const subjEl = document.getElementById("preview-subject");
+      const subjEl = byId("preview-subject");
       if (subjEl) {
         await navigator.clipboard.writeText(subjEl.value);
         showToast("copied subject line to clipboard!");
@@ -3993,17 +4038,17 @@ function initializeDashboardEvents() {
     });
   }
 
-  const copyRichBtn = document.getElementById("copy-rich-email-btn");
+  const copyRichBtn = byId("copy-rich-email-btn");
   if (copyRichBtn) {
     copyRichBtn.addEventListener("click", function () {
       copyRichEmailWithScreenshot();
     });
   }
 
-  const copyPlainBtn = document.getElementById("copy-plain-body-btn");
+  const copyPlainBtn = byId("copy-plain-body-btn");
   if (copyPlainBtn) {
     copyPlainBtn.addEventListener("click", async function () {
-      const bodyEl = document.getElementById("preview-body");
+      const bodyEl = byId("preview-body");
       if (bodyEl) {
         await navigator.clipboard.writeText(bodyEl.value);
         showToast("copied plain email body to clipboard.");
@@ -4011,11 +4056,11 @@ function initializeDashboardEvents() {
     });
   }
 
-  const openMailtoBtn = document.getElementById("open-mailto-btn");
+  const openMailtoBtn = byId("open-mailto-btn");
   if (openMailtoBtn) {
     openMailtoBtn.addEventListener("click", function () {
-      const subjEl = document.getElementById("preview-subject");
-      const bodyEl = document.getElementById("preview-body");
+      const subjEl = byId("preview-subject");
+      const bodyEl = byId("preview-body");
 
       let subject = "";
       if (subjEl) {
@@ -4033,7 +4078,7 @@ function initializeDashboardEvents() {
   }
 
   // toggle between dark mode and light mode
-  const themeToggleBtn = document.getElementById("theme-toggle-btn");
+  const themeToggleBtn = byId("theme-toggle-btn");
   if (themeToggleBtn) {
     themeToggleBtn.addEventListener("click", function () {
       const isLight = document.body.classList.contains("light-theme");
@@ -4052,9 +4097,9 @@ function initializeDashboardEvents() {
   }
 
   // open and close the advisor settings popup
-  const manageAdvisorsBtn = document.getElementById("manage-advisors-btn");
-  const closeSettingsBtn = document.getElementById("close-settings-btn");
-  const settingsModal = document.getElementById("settings-modal");
+  const manageAdvisorsBtn = byId("manage-advisors-btn");
+  const closeSettingsBtn = byId("close-settings-btn");
+  const settingsModal = byId("settings-modal");
 
   if (manageAdvisorsBtn && settingsModal) {
     manageAdvisorsBtn.addEventListener("click", function () {
@@ -4075,10 +4120,10 @@ function initializeDashboardEvents() {
   }
 
   // add a new advisor to my saved list
-  const addAdvisorBtn = document.getElementById("add-advisor-btn");
+  const addAdvisorBtn = byId("add-advisor-btn");
   if (addAdvisorBtn) {
     addAdvisorBtn.addEventListener("click", function () {
-      const nameEl = document.getElementById("new-advisor-name");
+      const nameEl = byId("new-advisor-name");
       if (!nameEl) {
         return;
       }
@@ -4089,7 +4134,7 @@ function initializeDashboardEvents() {
   }
 
   // export portable advisors.json backup file
-  const exportConfigBtn = document.getElementById("export-config-btn");
+  const exportConfigBtn = byId("export-config-btn");
   if (exportConfigBtn) {
     exportConfigBtn.addEventListener("click", function () {
       const payload = JSON.stringify(buildConfigPayload(), null, 2);
@@ -4107,7 +4152,7 @@ function initializeDashboardEvents() {
   }
 
   // save portable advisors-config.js directly to usb for direct file:// index.html fallback
-  const exportJsConfigBtn = document.getElementById("export-js-config-btn");
+  const exportJsConfigBtn = byId("export-js-config-btn");
   if (exportJsConfigBtn) {
     exportJsConfigBtn.addEventListener("click", async function () {
       const jsContent = "// portable usb config loaded directly when double-clicking index.html over file://\r\n" +
@@ -4145,7 +4190,7 @@ function initializeDashboardEvents() {
   }
 
   // import portable advisors.json backup file
-  const importConfigInput = document.getElementById("import-config-input");
+  const importConfigInput = byId("import-config-input");
   if (importConfigInput) {
     importConfigInput.addEventListener("change", function (event) {
       if (!event.target.files || !event.target.files[0]) {
@@ -4178,7 +4223,7 @@ function initializeDashboardEvents() {
   }
 
   // reset button and alt+r shortcut for when a new call comes in
-  const resetBtn = document.getElementById("reset-form-btn");
+  const resetBtn = byId("reset-form-btn");
   if (resetBtn) {
     resetBtn.addEventListener("click", function () {
       resetCallForm();
