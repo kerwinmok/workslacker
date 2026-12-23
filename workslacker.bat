@@ -221,9 +221,27 @@ function Save-PortableConfig {
   [System.IO.File]::WriteAllText($jsPath, $jsBody, $utf8NoBom)
 }
 
-function Get-Response {
-  param([string]$Method, [string]$Path, [string]$Body)
+# any website open in the browser can send requests here, so check who is asking.
+# a host name that isn't ours means another site pointed its own domain at this pc.
+# an origin that isn't ours means the page asking for the config, or saving it, belongs to another site.
+function Test-RequestAllowed {
+  param([string]$Header, [string]$Path)
 
+  if ($Header -notmatch "(?im)^host:[ \t]*(127\.0\.0\.1|localhost)(:\d+)?[ \t]*\r?$") {
+    return $false
+  }
+  if ($Path -eq "/api/config" -and $Header -match "(?im)^origin:(?![ \t]*http://(127\.0\.0\.1|localhost):$activePort[ \t]*\r?$)") {
+    return $false
+  }
+  return $true
+}
+
+function Get-Response {
+  param([string]$Method, [string]$Path, [string]$Header, [string]$Body)
+
+  if (-not (Test-RequestAllowed -Header $Header -Path $Path)) {
+    return ,(New-TextResponse -Status "403 Forbidden" -Text "403 forbidden")
+  }
   if ($Method -eq "OPTIONS") {
     return ,(New-TextResponse -Status "204 No Content" -Text "")
   }
@@ -308,7 +326,7 @@ function Send-Response {
   }
   $path = $requestLine[1].Split([char]63)[0]
   $body = [System.Text.Encoding]::UTF8.GetString($Connection.Buffer, $Connection.BodyStart, $Connection.BodyLength)
-  $response = Get-Response -Method $requestLine[0].ToUpperInvariant() -Path $path -Body $body
+  $response = Get-Response -Method $requestLine[0].ToUpperInvariant() -Path $path -Header $Connection.Header -Body $body
   [void]$Connection.Socket.Send($response)
   $Connection.Socket.Shutdown([System.Net.Sockets.SocketShutdown]::Send)
 }
