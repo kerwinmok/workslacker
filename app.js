@@ -1378,7 +1378,7 @@ const VIN_TRANSLITERATION = {
 const VIN_WEIGHTS = [8, 7, 6, 5, 4, 3, 2, 10, 0, 9, 8, 7, 6, 5, 4, 3, 2];
 const VIN_LOOKALIKE_DIGITS = { B: "8", S: "5", Z: "2", G: "6", D: "0", T: "7", L: "1" };
 const VIN_VDS_SWAPS = { B: "8", 8: "B", S: "5", 5: "S", G: "6", 6: "G", D: "0", 0: "D", Z: "2", 2: "Z", L: "1", 1: "L" };
-const VIN_FIELD_STOP_REGEX = /\b(?:customer|cust\.?|client|account|acct\.?|name|phone|tel|cell|mobile|email|advisor|repair\s+order|tag|plate|mileage|odometer|model|year|status|date|time|service|concern|notes|home|work|primary|fax|ref|invoice)\b|\bro\s*[:#]|\|/i;
+const VIN_FIELD_STOP_REGEX = /\b(?:customer|vehicle|cust\.?|client|account|acct\.?|name|phone|tel|cell|mobile|email|advisor|repair\s+order|tag|plate|mileage|odometer|model|year|status|date|time|service|concern|notes|home|work|primary|fax|ref|invoice)\b|\bro\s*[:#]|\|/i;
 const VIN_EXTENDED_PREFIXES = KNOWN_VIN_PREFIXES.concat(["SUX", "SYM", "SUM", "W8A", "W8S", "W8W", "W8X", "W8Y"]);
 const VIN_PREFIX_FLEX_REGEX = new RegExp(
   "(?:^|[^A-Za-z0-9])((?:" +
@@ -1803,8 +1803,8 @@ function extractAndCleanVin(rawText) {
     prefixMatch = VIN_PREFIX_FLEX_REGEX.exec(text);
   }
 
-  // the unlabeled scans below never beat a valid vin that has a label or a known prefix
-  if (best !== null && best.isValid && (best.isLabeled || best.hasKnownPrefix)) {
+  // the unlabeled scans below never beat a valid bmw/mini/rr vin
+  if (best !== null && best.isValid && best.hasKnownPrefix) {
     return finish();
   }
 
@@ -2472,10 +2472,13 @@ function cleanLabeledNameValue(rawValue) {
     .replace(/\s*\[\s*(?:edit|view|copy)\s*\]/gi, "")
     .replace(/\s*[(\[][^0-9)\]]{0,12}[)\]]\s*$/g, "")
     .replace(/\s*[^\w)\]]+\s*$/, "")
-    .trim();
+    .trim()
+    // first and last name with a stray mark between them, or no space at all
+    .replace(/^([A-Za-z'.]+)[ \t]+[:\-][ \t]+([A-Za-z'.]+)$/, "$1 $2")
+    .replace(/^(?!(?:Mac|Van|Von|Fitz|Del|Des)[A-Z])([A-Z][a-z]{2,})([A-Z][a-z]{2,})$/, "$1 $2");
 }
 
-const NAME_LABEL_REGEX = /\b(?:(?:customer|cust\.?|client)[ \t]*name|(?:customer|client)(?![ \t:.\-\r\n|]*(?:(?:id|no\.?|num\.?|number)(?![A-Za-z])|#))|name)(?:(?:[ \t]*[:#\-][ \t]*)+(?:\|[ \t]*)?(?:\r?\n[ \t]*)?|[ \t]*\|[ \t]*|\r?\n[ \t]*)([^\r\n]+)/gi;
+const NAME_LABEL_REGEX = /\b(?:(?:customer|cust\.?|client)[ \t:.\-]*name|(?:customer|client)(?![ \t:.\-\r\n|]*(?:(?:id|no\.?|num\.?|number)(?![A-Za-z])|#))|name)(?:(?:[ \t]*[:#=\-][ \t]*)+(?:\|[ \t]*)?(?:\r?\n[ \t]*)?|[ \t]*\|[ \t]*|\r?\n[ \t]*)([^\r\n]+)/gi;
 
 // read the vin, phone, customer #, and name out of one block of text without touching the page.
 // options.advisorNames are never returned as the customer; options.preferredNameText is searched first for a loose name.
@@ -2671,7 +2674,15 @@ function parseTekionOrAwpText(rawText, options) {
     showToast("no text found to parse.");
     return;
   }
-  applyExtractedFields(extractFieldsFromText(rawText, { advisorNames: getAdvisorNames() }), options);
+  const extractOptions = { advisorNames: getAdvisorNames() };
+  const versions = [rawText];
+  if (rawText.indexOf("\t") !== -1) {
+    // tabs come from copied tables, so also try them as column dividers
+    versions.unshift(rawText.replace(/[ \t]*\t[ \t]*/g, " | "));
+  }
+  applyExtractedFields(mergeExtractedFields(versions.map(function (version) {
+    return { fields: extractFieldsFromText(version, extractOptions) };
+  })), options);
 }
 
 // show my pasted screenshot in the middle column
@@ -3397,9 +3408,13 @@ function cleanOcrText(rawText) {
     .replace(/@{2,}/g, " ")
     .replace(/(^|[\s|])@(?=$|[\s|])/gm, "$1")
     .replace(/(?:[ \t]*:[ \t]*){2,}/g, ": ")
+    .replace(/[-=_*~]{2,}/g, " - ")
+    .replace(/_(?![^\s@]*@)/g, " ")
+    .replace(/"[ \t]*([,;])[ \t]*"/g, "$1 ")
+    .replace(/^[ \t]*"|"[ \t]*$/gm, "")
     .replace(/[ \t]+/g, " ")
     .replace(/[ \t]*\|[ \t]*/g, " | ")
-    .replace(/^[ \t:;•|]+|[ \t:;•|]+$/gm, "")
+    .replace(/^(?:[ \t:;•|]|- )+|(?:[ \t:;•|]| -(?=[ \t:;•|-]*$))+$/gm, "")
     .replace(/\n{3,}/g, "\n\n")
     .trim();
 }

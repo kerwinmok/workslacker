@@ -834,3 +834,33 @@ test("finds thin banner dividers but not gray panels or backgrounds", function (
   assert.deepEqual(find(function (x) { return x === 300 ? 205 : 236; }), [300]);
   assert.deepEqual(find(function (x) { return x > 200 && x < 300 ? 220 : 255; }), []);
 });
+
+test("reads the same details however badly pasted text is formatted", function () {
+  const pastes = [
+    "Customer Name :  Harold   Jensen\nCustomer # :: 90218\nPhone  : 236 555 0163\nVIN  :  WBA3A5C50DF123456",
+    "Harold Jensen - 90218 - 236-555-0163 - WBA3A5C50DF123456",
+    "Harold Jensen / 90218 / 236-555-0163 / WBA3A5C50DF123456",
+    "Harold Jensen---90218---\nPhone:::236-555-0163:::\nVIN---WBA3A5C50DF123456---",
+    "** Harold Jensen ** (90218)\n__ Ph. 236 - 555 -0163 (cell) __\n== VIN# WBA3A5C5 0DF123456 ==",
+    "Name\tHarold Jensen\tCustomer #\t90218\tPhone\t236-555-0163\tVIN\tWBA3A5C50DF123456",
+    "Customer Name\tCustomer #\tMobile Phone\tVIN\nHarold Jensen\t90218\t(236) 555-0163\tWBA3A5C50DF123456",
+    "CustomerName:HaroldJensen\nCustomer#:90218\nPhone:236-555-0163\nVIN:WBA3A5C50DF123456",
+    "Name = Harold Jensen\nCustomer # = 90218\nPhone = 236-555-0163\nVIN = WBA3A5C50DF123456",
+    "Customer_Name:_Harold_Jensen\nCustomer_#:_90218\nPhone:_236-555-0163\nVIN:_WBA3A5C50DF123456",
+    "Customer : Name : Harold : Jensen\nCustomer : # : 90218\nPhone : 236 : 555 : 0163\nVIN : WBA3A5C50 : DF123456",
+    "\"Harold Jensen\",\"90218\",\"236-555-0163\",\"WBA3A5C50DF123456\"",
+    "Mobile Phone | VIN | Vehicle\n236-555-0163 | WBA3A5C50DF123456 | 2013 BMW 328i\nHarold Jensen (90218)"
+  ];
+  pastes.forEach(function (paste) {
+    const fields = parseText(paste);
+    const found = ["customer-name", "customer-number", "customer-phone", "customer-vin"].map(function (id) { return fields[id].value; });
+    assert.deepEqual(found, ["Harold Jensen", "90218", "236-555-0163", "WBA3A5C50DF123456"], JSON.stringify(paste));
+  });
+});
+
+test("tidying messy text leaves real names and emails alone", function () {
+  assertFields("Customer Name: Angus MacDonald", { name: "Angus MacDonald" });
+  assertFields("Customer Name: McDonald", { name: "McDonald" });
+  assertFields("Customer Name: Harold Jensen - Oil Change", { name: "Harold Jensen - Oil Change" });
+  assertFields("john_smith@mail.com\nHarold Jensen (4829)", { name: "Harold Jensen", customerNumber: "4829" });
+});
