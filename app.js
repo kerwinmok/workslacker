@@ -3204,65 +3204,6 @@ function cancelScreenshotOcr() {
   return terminateScreenshotOcrWorker(run);
 }
 
-function assessOcrExtraction(text) {
-  const cleaned = cleanOcrText(text || "");
-  if (cleaned === "") {
-    return {
-      hasVin17: false,
-      hasValidVin: false,
-      hasCustNum: false,
-      hasName: false
-    };
-  }
-
-  const vinInfo = extractAndCleanVin(cleaned);
-  const hasVin17 = vinInfo.vin.length === 17;
-  const hasValidVin = hasVin17 && isValidVinCheckDigit(vinInfo.vin);
-  const phoneInfo = extractPhoneFromText(cleaned);
-  const scrubbed = scrubNonCustomerText(cleaned, vinInfo.matchedTokens);
-  let custNum = extractLabeledCustomerNumber(scrubbed);
-  let name = "";
-
-  const nameRegex = /\b(?:customer[ \t]*name|client[ \t]*name|(?:customer|client)(?![ \t:.\-\r\n]*(?:id|no\.?|num\.?|number|#))|name)(?:(?:[ \t]*[:#\-][ \t]*)+(?:\r?\n[ \t]*)?|\r?\n[ \t]*)([^\r\n]+)/gi;
-  let nameMatch = nameRegex.exec(scrubbed);
-  while (nameMatch !== null) {
-    const cleanedLabeledLine = nameMatch[1]
-      .split("|")[0]
-      .replace(/\s+(?:Vehicle|Phone|Email|VIN|Last\s+Visit|Appointment|Upcoming|Notify|Cancel|Edit|RO\s*#|Tag\s*#)\b.*/i, "")
-      .replace(/\s*\([^0-9)]{0,5}\)\s*$/g, "")
-      .replace(/\s*[^\w)\]]+\s*$/, "")
-      .trim();
-    if (!/^(?:customer|cust\.?|client|account|acct\.?|phone|tel|cell|vin|ro|repair|tag|email|advisor|vehicle|model|year)\b/i.test(cleanedLabeledLine)) {
-      const splitLabeled = splitNameAndCustomerNumber(cleanedLabeledLine);
-      const cleanedLabeledName = stripLeadingAvatarInitials(splitLabeled.name);
-      if (cleanedLabeledName !== "" && !isNonCustomerNameText(cleanedLabeledName)) {
-        name = cleanedLabeledName;
-      }
-      if (splitLabeled.customerNumber !== "" && custNum === "") {
-        custNum = splitLabeled.customerNumber;
-      }
-      if (name !== "") {
-        break;
-      }
-    }
-    nameMatch = nameRegex.exec(scrubbed);
-  }
-
-  if (custNum === "") {
-    custNum = findBestUnlabeledCustomerNumber(scrubbed, name);
-  }
-  if (name === "") {
-    name = findBestUnlabeledPersonName(cleaned, scrubbed, phoneInfo);
-  }
-
-  return {
-    hasVin17: hasVin17,
-    hasValidVin: hasValidVin,
-    hasCustNum: custNum !== "",
-    hasName: name !== ""
-  };
-}
-
 async function runScreenshotOcr() {
   if (!appState.screenshotDataUrl) {
     showToast("paste a screenshot first before running ocr.");
@@ -3283,7 +3224,7 @@ async function runScreenshotOcr() {
 
   if (!window.Tesseract) {
     if (statusText) {
-      statusText.textContent = "tesseract library is not available offline. use quick text parser below.";
+      statusText.textContent = "ocr is not available offline. paste copied text with ctrl+v or type the fields directly.";
     }
     activeScreenshotOcrRun = null;
     return;
@@ -3311,16 +3252,18 @@ async function runScreenshotOcr() {
       if (activeScreenshotOcrRun !== run) return;
     }
 
-    const recognizedTexts = [];
-    let preferredNameText = "";
+    // every pass is parsed on its own and merged field by field at the end
+    const extractOptions = { advisorNames: getAdvisorNames() };
+    const passes = [];
     let confidenceSum = 0;
     let confidenceCount = 0;
     let passesRun = 0;
 
-    const runRecognitionPass = async function (imageUrl, params) {
+    // returns the recognized text, or null if this scan was cancelled
+    const recognizeText = async function (imageUrl, params) {
       if (run.worker && typeof run.worker.setParameters === "function") {
         await run.worker.setParameters(params);
-        if (activeScreenshotOcrRun !== run) return false;
+        if (activeScreenshotOcrRun !== run) return null;
       }
       let result;
       if (run.worker) {
@@ -3328,19 +3271,42 @@ async function runScreenshotOcr() {
       } else {
         result = await window.Tesseract.recognize(imageUrl, "eng");
       }
-      if (activeScreenshotOcrRun !== run) return false;
+      if (activeScreenshotOcrRun !== run) return null;
       passesRun += 1;
-      if (result && result.data) {
-        if (typeof result.data.confidence === "number" && isFinite(result.data.confidence)) {
-          confidenceSum += result.data.confidence;
-          confidenceCount += 1;
-        }
-        const extracted = extractStructuredTextFromOcrData(result.data);
-        if (extracted !== "") {
-          recognizedTexts.push(extracted);
-        }
+      if (!result || !result.data) {
+        return "";
       }
+      if (typeof result.data.confidence === "number" && isFinite(result.data.confidence)) {
+        confidenceSum += result.data.confidence;
+        confidenceCount += 1;
+      }
+      return extractStructuredTextFromOcrData(result.data);
+    };
+
+    const addPass = function (label, text, options) {
+      const settings = options || {};
+      passes.push({
+        label: label,
+        text: text,
+        isRecovery: Boolean(settings.isRecovery),
+        fields: extractFieldsFromText(text, Object.assign({ preferredNameText: settings.preferredNameText || "" }, extractOptions))
+      });
+    };
+
+    const runPass = async function (label, imageUrl, params, options) {
+      const text = await recognizeText(imageUrl, params);
+      if (text === null) return false;
+      addPass(label, text, options);
       return true;
+    };
+
+    const missingFields = function () {
+      const status = assessOcrExtraction(mergeExtractedFields(passes));
+      return {
+        vin: !status.hasValidVin,
+        customerNumber: !status.hasCustNum,
+        any: !status.hasValidVin || !status.hasCustNum || !status.hasName || !status.hasPhone
+      };
     };
 
     const baseParams = function (psm) {
@@ -3352,67 +3318,75 @@ async function runScreenshotOcr() {
       };
     };
 
-    // Pass 1: grayscale contrast-enhanced image (or split banner columns) with PSM 6 + PSM 11
+    const canSetParameters = Boolean(run.worker && typeof run.worker.setParameters === "function");
+    const pageModes = canSetParameters ? ["6", "11"] : ["6"];
+
+    // Pass 1: clean grayscale image (or split banner columns) with PSM 6 + PSM 11.
+    // columns are pieces of one screenshot, so their text is joined before parsing.
+    const textsByMode = pageModes.map(function () { return []; });
     for (let i = 0; i < ocrImages.length; i++) {
-      const okStandard = await runRecognitionPass(ocrImages[i], baseParams("6"));
-      if (!okStandard) return;
-
-      if (run.worker && typeof run.worker.setParameters === "function") {
-        const okSparse = await runRecognitionPass(ocrImages[i], baseParams("11"));
-        if (!okSparse) return;
-      }
-
-      if (i === ocrImages.length - 1) {
-        preferredNameText = recognizedTexts.slice(-2).join("\n");
+      for (let m = 0; m < pageModes.length; m++) {
+        const text = await recognizeText(ocrImages[i], baseParams(pageModes[m]));
+        if (text === null) return;
+        textsByMode[m].push(text);
       }
     }
+    for (let m = 0; m < pageModes.length; m++) {
+      const columnTexts = textsByMode[m];
+      addPass("clean, mode " + pageModes[m], columnTexts.join("\n"), {
+        preferredNameText: usedColumns ? columnTexts[columnTexts.length - 1] : ""
+      });
+    }
 
-    let status = assessOcrExtraction(recognizedTexts.join("\n"));
-
-    // if banner column splitting missed VIN or customer #, scan the full preprocessed image as well
-    if (usedColumns && (!status.hasValidVin || !status.hasCustNum)) {
-      const okFull = await runRecognitionPass(prep.fullDataUrl, baseParams("6"));
-      if (!okFull) return;
-      status = assessOcrExtraction(recognizedTexts.join("\n"));
+    // splitting into columns can cut a field in half, so scan the whole image if anything is missing
+    if (usedColumns && missingFields().any) {
+      if (!await runPass("clean, full image", prep.fullDataUrl, baseParams("6"))) return;
     }
 
     const avgConfidence = confidenceCount > 0 ? (confidenceSum / confidenceCount) : 100;
 
-    // Pass 2: adaptive binarized fallback for uneven lighting, colored badges, or low-confidence reads
-    if (prep.binarizedDataUrl && (!status.hasValidVin || !status.hasCustNum || !status.hasName || avgConfidence < 78)) {
-      const okBinStandard = await runRecognitionPass(prep.binarizedDataUrl, baseParams("6"));
-      if (!okBinStandard) return;
-
-      if (run.worker && typeof run.worker.setParameters === "function") {
-        const okBinSparse = await runRecognitionPass(prep.binarizedDataUrl, baseParams("11"));
-        if (!okBinSparse) return;
+    // Pass 2: sharpened, then binarized, for uneven lighting, colored badges, or low-confidence reads
+    if (prep.sharpenedDataUrl && (missingFields().any || avgConfidence < 78)) {
+      if (!await runPass("sharpened", prep.sharpenedDataUrl, baseParams("6"))) return;
+    }
+    if (prep.binarizedDataUrl && (missingFields().any || avgConfidence < 78)) {
+      for (let m = 0; m < pageModes.length; m++) {
+        if (!await runPass("binarized, mode " + pageModes[m], prep.binarizedDataUrl, baseParams(pageModes[m]))) return;
       }
-      status = assessOcrExtraction(recognizedTexts.join("\n"));
     }
 
-    // Pass 3: dictionary-off VIN/ID recovery pass restricted to uppercase alphanumerics and delimiters
-    if (run.worker && typeof run.worker.setParameters === "function" && (!status.hasVin17 || !status.hasCustNum)) {
-      const targetUrl = prep.binarizedDataUrl || prep.fullDataUrl;
-      const okRecovery = await runRecognitionPass(targetUrl, {
+    // Pass 3: VIN/ID recovery pass restricted to uppercase alphanumerics and delimiters
+    const missing = missingFields();
+    if (canSetParameters && (missing.vin || missing.customerNumber)) {
+      // the dictionary switches only take effect while tesseract initializes, so setParameters alone ignores them
+      const dictionaryOff = { load_system_dawg: "0", load_freq_dawg: "0" };
+      if (typeof run.worker.reinitialize === "function") {
+        try {
+          await run.worker.reinitialize("eng", 1, dictionaryOff);
+        } catch (err) {
+          console.error("Could not turn the OCR dictionary off.", err);
+        }
+        if (activeScreenshotOcrRun !== run) return;
+      }
+      const okRecovery = await runPass("vin and id recovery", prep.binarizedDataUrl || prep.fullDataUrl, Object.assign({
         tessedit_pageseg_mode: "11",
         preserve_interword_spaces: "1",
         user_defined_dpi: "300",
-        tessedit_char_whitelist: OCR_VIN_ID_WHITELIST,
-        load_system_dawg: "0",
-        load_freq_dawg: "0"
-      });
+        tessedit_char_whitelist: OCR_VIN_ID_WHITELIST
+      }, dictionaryOff), { isRecovery: true });
       if (!okRecovery) return;
     }
 
-    const combinedText = cleanOcrText(recognizedTexts.join("\n"));
-
-    if (activeScreenshotOcrRun !== run) return;
-    parseTekionOrAwpText(combinedText, { clearPrevious: true, preferredNameText: preferredNameText });
+    applyExtractedFields(mergeExtractedFields(passes), { clearPrevious: true });
+    const rawText = passes.map(function (pass) {
+      return "[" + pass.label + "]\n" + pass.text;
+    }).join("\n\n");
+    setRawOcrText(rawText);
     if (statusText) {
-      statusText.setAttribute("data-last-ocr", combinedText.slice(0, 600));
+      statusText.setAttribute("data-last-ocr", rawText.slice(0, 600));
       statusText.setAttribute("data-ocr-passes", String(passesRun));
       statusText.setAttribute("data-ocr-deskew", String(prep.deskewAngleDeg || 0));
-      statusText.textContent = "ocr done — verify fields below.";
+      statusText.textContent = "ocr done \u2014 check fields.";
     }
   } catch (err) {
     if (activeScreenshotOcrRun === run && statusText) {
@@ -3794,7 +3768,7 @@ function initializeDashboardEvents() {
   const customerNameInput = document.getElementById("customer-name");
   if (customerNameInput) {
     const splitNameField = function () {
-      const parsed = splitNameAndCustomerNumber(customerNameInput.value);
+      const parsed = splitNameAndCustomerNumber(customerNameInput.value, { isLabeled: true });
       if (parsed.customerNumber !== "") {
         customerNameInput.value = parsed.name;
         const custNumEl = document.getElementById("customer-number");
