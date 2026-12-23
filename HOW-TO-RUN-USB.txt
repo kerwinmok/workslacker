@@ -26,12 +26,12 @@ WORKSLACKER - USB QUICK START & TROUBLESHOOTING GUIDE
   - Double-click:  index.html
   - Opens directly in Chrome over file:// with zero server needed.
   - Saved advisors and CC presets still load from advisors-config.js.
-  - If you edit advisors here, open "advisors & cc" (Settings) and click
+  - If you edit advisors here, open "advisors & templates" (Settings) and click
     "save advisors-config.js" to overwrite advisors-config.js on the USB.
 
 * Work PC blocks running files from USB completely:
   - Open Chrome and go to:  https://kerwinmok.github.io/workslacker/
-  - Open "advisors & cc" and use "import json" to load advisors.json
+  - Open "advisors & templates" and use "import advisors.json" to load advisors.json
     from your USB (your browser will also remember them in localStorage).
 
 * App shows an old version after an update:
