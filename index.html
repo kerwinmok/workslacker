@@ -12,12 +12,7 @@
 </head>
 <body class="dark-theme">
   <header class="topbar">
-    <div class="brand-group">
-      <div>
-        <h1>Workslacker</h1>
-        <p class="subtitle">paste screenshot &bull; pick advisor &bull; copy email</p>
-      </div>
-    </div>
+    <p class="subtitle">paste screenshot &bull; pick advisor &bull; copy email</p>
 
     <div class="header-actions">
       <button id="theme-toggle-btn" class="btn btn-secondary" type="button">
@@ -35,18 +30,15 @@
   <main class="dashboard-grid">
     <!-- column 1: paste screenshot / text first, then auto-filled customer fields -->
     <section class="panel">
-      <div class="card">
+      <div class="card paste-card">
         <div class="card-header">
-          <h2>1. paste screenshot or info (ctrl+v)</h2>
-          <span class="badge">auto-ocr</span>
+          <h2>1. paste info</h2>
         </div>
 
         <div id="paste-zone" class="paste-zone compact-paste" tabindex="0">
           <div id="paste-placeholder" class="paste-placeholder compact-placeholder">
-            <p class="paste-title">press <strong>ctrl + v</strong> anywhere to paste screenshot or copied text</p>
-            <p class="paste-desc">
-              auto-fills customer name, customer #, phone, and bmw/mini/rolls-royce vin from tekion / awp.
-            </p>
+            <p class="paste-title">press <strong>ctrl + v</strong> to paste a screenshot or copied text</p>
+            <p class="paste-desc">fills in name, customer #, phone, and vin from tekion or awp</p>
             <label for="file-upload-input" class="btn btn-secondary btn-small">
               choose image file
             </label>
@@ -76,7 +68,6 @@
       <div class="card grow-card">
         <div class="card-header">
           <h2>2. customer &amp; vehicle</h2>
-          <span class="badge">auto-split #</span>
         </div>
 
         <div class="form-grid">
@@ -114,7 +105,6 @@
       <div class="card">
         <div class="card-header">
           <h2>3. advisor &amp; template</h2>
-          <span class="badge">step 2</span>
         </div>
 
         <div class="mode-toggle" role="group" aria-label="email mode selector">
@@ -129,20 +119,14 @@
           </button>
         </div>
 
-        <div class="template-toolbar">
-          <div class="template-section-header">
-            <label>saved templates</label>
-            <button type="button" id="manage-templates-inline-btn" class="btn btn-secondary btn-small">+ manage</button>
-          </div>
+        <div class="field-group template-toolbar">
+          <span class="field-label">saved templates</span>
           <div id="template-variation-pills" class="chip-container"></div>
         </div>
 
         <div class="field-group">
-          <div class="template-section-header">
-            <label>service advisor</label>
-            <button type="button" id="edit-advisors-btn" class="btn btn-secondary btn-small">edit advisors</button>
-          </div>
-          <div id="advisor-pills" class="chip-container"></div>
+          <label for="advisor-name-input">service advisor</label>
+          <div id="advisor-pills" class="chip-container advisor-chips"></div>
           <div class="input-with-action">
             <input type="text" id="advisor-name-input" placeholder="type advisor name or add new..." autocomplete="off" />
             <button type="button" id="quick-add-advisor-btn" class="btn btn-accent btn-small">+ add</button>
@@ -152,19 +136,12 @@
 
       <div class="card grow-card">
         <div class="card-header">
-          <h2>4. problem / requested service</h2>
-          <span class="badge">step 3</span>
+          <h2>4. services &amp; concerns</h2>
         </div>
 
-        <div id="service-chips-wrapper" class="field-group">
-          <label>quick services &amp; customer concerns (bmw / mini / rolls-royce)</label>
-          <input type="search" id="service-search" placeholder="search services..." autocomplete="off" />
-          <div id="service-chips" class="chip-container"></div>
-        </div>
-
-        <div class="field-group grow-group">
-          <label for="custom-notes" id="custom-notes-label">problem / service notes</label>
-          <textarea id="custom-notes" rows="4" placeholder="type customer's issue, symptoms, mileage, or quote request..."></textarea>
+        <div id="service-chips-wrapper" class="field-group services-group">
+          <input type="search" id="service-search" placeholder="search services..." aria-label="search quick services and concerns" autocomplete="off" />
+          <div id="service-chips" class="chip-container service-chips"></div>
         </div>
       </div>
     </section>
@@ -173,8 +150,7 @@
     <section class="panel">
       <div class="card full-height-card">
         <div class="card-header">
-          <h2>5. ready email &amp; copy</h2>
-          <span class="badge">outlook ready</span>
+          <h2>5. email</h2>
         </div>
 
         <div class="preview-meta-grid">
@@ -190,7 +166,7 @@
         </div>
 
         <div class="field-group grow-group">
-          <label for="preview-body">email body (editable)</label>
+          <label for="preview-body">email body</label>
           <textarea id="preview-body" rows="10"></textarea>
         </div>
 

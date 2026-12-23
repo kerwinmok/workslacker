@@ -3594,15 +3594,17 @@ function initializeDashboardEvents() {
   const serviceSearch = document.getElementById("service-search");
   if (serviceSearch) serviceSearch.addEventListener("input", renderServiceChips);
 
-  const manageTemplatesInlineBtn = document.getElementById("manage-templates-inline-btn");
-  if (manageTemplatesInlineBtn) {
-    manageTemplatesInlineBtn.addEventListener("click", function () {
-      const modal = document.getElementById("settings-modal");
-      if (modal) modal.classList.remove("hidden");
-      const sec = document.getElementById("settings-templates-section");
-      if (sec && typeof sec.scrollIntoView === "function") {
-        sec.scrollIntoView({ behavior: "smooth", block: "start" });
-      }
+  const rawOcrToggle = document.getElementById("raw-ocr-toggle");
+  if (rawOcrToggle) {
+    rawOcrToggle.addEventListener("click", function () {
+      setRawOcrOpen(rawOcrToggle.getAttribute("aria-expanded") !== "true");
+    });
+  }
+  const copyRawOcrBtn = document.getElementById("copy-raw-ocr-btn");
+  if (copyRawOcrBtn) {
+    copyRawOcrBtn.addEventListener("click", async function () {
+      await navigator.clipboard.writeText(document.getElementById("raw-ocr-text").value);
+      showToast("copied raw ocr text.");
     });
   }
 
@@ -3983,23 +3985,12 @@ function initializeDashboardEvents() {
 
   // open and close the advisor settings popup
   const manageAdvisorsBtn = document.getElementById("manage-advisors-btn");
-  const editAdvisorsBtn = document.getElementById("edit-advisors-btn");
   const closeSettingsBtn = document.getElementById("close-settings-btn");
   const settingsModal = document.getElementById("settings-modal");
 
   if (manageAdvisorsBtn && settingsModal) {
     manageAdvisorsBtn.addEventListener("click", function () {
       settingsModal.classList.remove("hidden");
-    });
-  }
-
-  if (editAdvisorsBtn && settingsModal) {
-    editAdvisorsBtn.addEventListener("click", function () {
-      settingsModal.classList.remove("hidden");
-      const advisorSection = document.getElementById("settings-advisors-section");
-      if (advisorSection && typeof advisorSection.scrollIntoView === "function") {
-        advisorSection.scrollIntoView({ behavior: "smooth", block: "start" });
-      }
     });
   }
 
