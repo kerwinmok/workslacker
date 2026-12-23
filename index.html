@@ -55,6 +55,9 @@
             <span id="ocr-status-text">waiting for paste (ctrl+v)...</span>
           </div>
           <div class="screenshot-btns">
+            <button type="button" id="raw-ocr-toggle" class="btn btn-secondary btn-small" aria-expanded="false" aria-controls="raw-ocr-panel" disabled>
+              raw ocr
+            </button>
             <button type="button" id="run-ocr-btn" class="btn btn-secondary btn-small" disabled>
               re-scan
             </button>
@@ -62,6 +65,11 @@
               clear
             </button>
           </div>
+        </div>
+
+        <div id="raw-ocr-panel" class="raw-ocr-panel hidden">
+          <textarea id="raw-ocr-text" rows="6" readonly aria-label="raw ocr text"></textarea>
+          <button type="button" id="copy-raw-ocr-btn" class="btn btn-secondary btn-small">copy raw ocr</button>
         </div>
       </div>
 

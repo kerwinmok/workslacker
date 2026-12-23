@@ -3432,6 +3432,30 @@ async function runScreenshotOcr() {
   }
 }
 
+// show or hide the raw ocr text so misreads are easy to check
+function setRawOcrOpen(isOpen) {
+  const toggle = document.getElementById("raw-ocr-toggle");
+  const panel = document.getElementById("raw-ocr-panel");
+  if (toggle && panel) {
+    toggle.setAttribute("aria-expanded", String(isOpen));
+    panel.classList.toggle("hidden", !isOpen);
+  }
+}
+
+function setRawOcrText(text) {
+  const output = document.getElementById("raw-ocr-text");
+  const toggle = document.getElementById("raw-ocr-toggle");
+  if (output) {
+    output.value = text;
+  }
+  if (toggle) {
+    toggle.disabled = text === "";
+  }
+  if (text === "") {
+    setRawOcrOpen(false);
+  }
+}
+
 // clean up special characters before building html for the clipboard
 function escapeHtml(rawStr) {
   return rawStr
@@ -3490,6 +3514,7 @@ function clearScreenshotPreview(statusMessage) {
     }
   }
   cancelScreenshotOcr();
+  setRawOcrText("");
   appState.screenshotDataUrl = "";
   const imgEl = document.getElementById("screenshot-img");
   const previewWrap = document.getElementById("screenshot-preview-wrap");

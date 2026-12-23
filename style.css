@@ -416,6 +416,20 @@ textarea:focus {
   text-overflow: ellipsis;
 }
 
+.raw-ocr-panel {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 0.4rem;
+}
+
+.raw-ocr-panel textarea {
+  font-family: Consolas, "Cascadia Mono", Menlo, monospace;
+  font-size: 0.76rem;
+  min-height: 90px;
+  resize: vertical;
+}
+
 .preview-meta-grid {
   display: flex;
   flex-direction: column;
