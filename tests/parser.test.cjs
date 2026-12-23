@@ -545,7 +545,7 @@ test("runScreenshotOcr skips fallback passes when Pass 1 extracts high-confidenc
           recognizeCount += 1;
           return {
             data: {
-              text: "Customer Name: Jane Doe\nCustomer #: 482910\nVIN: WBA3A5C50DF123456",
+              text: "Customer Name: Jane Doe\nCustomer #: 482910\nPhone: 604-555-0199\nVIN: WBA3A5C50DF123456",
               confidence: 92
             }
           };
@@ -565,3 +565,125 @@ test("runScreenshotOcr skips fallback passes when Pass 1 extracts high-confidenc
   assert.equal(parser.elements["customer-vin"].value, "WBA3A5C50DF123456");
 });
 
+function extractFields(rawText, options) {
+  const parser = createParserContext();
+  parser.context.__text = rawText;
+  parser.context.__options = options || {};
+  return vm.runInContext("extractFieldsFromText(__text, __options)", parser.context);
+}
+
+function assertFields(rawText, expected, options) {
+  const fields = extractFields(rawText, options);
+  Object.keys(expected).forEach(function (key) {
+    assert.equal(fields[key], expected[key], key + " from " + JSON.stringify(rawText));
+  });
+}
+
+test("reads label | value columns without crossing into the next column", function () {
+  assertFields("Customer Name | John Smith\nCustomer # | 482910\nVIN | DF12345", { name: "John Smith", customerNumber: "482910", vin: "DF12345" });
+  assertFields("Customer Name | John Smith | Customer # | 482910 | Phone | 604-555-0199 | VIN | WBA3A5C50DF123456", {
+    name: "John Smith", customerNumber: "482910", phone: "604-555-0199", vin: "WBA3A5C50DF123456"
+  });
+  assertFields("Customer Name | Customer # | Phone\nJohn Smith | 482910 | 604-555-0199", { name: "John Smith", customerNumber: "482910", phone: "604-555-0199" });
+  assertFields("VIN | Phone | 604-555-0199", { vin: "", phone: "604-555-0199" });
+});
+
+test("a labeled customer phone beats dealership numbers and reference ids", function () {
+  assertFields("The BMW Store 604-736-7381\nJane Doe\nMobile: 778-555-0188", { phone: "778-555-0188" });
+  assertFields("The BMW Store Phone: 604-736-7381\nHome: 778-555-0188", { phone: "778-555-0188" });
+  assertFields("Ref 2026122201\nPhone 604-555-0199", { phone: "604-555-0199" });
+  assertFields("Ref 2026122201\nJane Doe", { phone: "" });
+  assertFields("Work Order 6045550123", { phone: "" });
+  assertFields("2026122201\nJane Doe\n604-555-0199", { phone: "604-555-0199" });
+});
+
+test("rejects invalid phone exchanges and repairs lookalikes only on labeled lines", function () {
+  assertFields("Jane Doe\n604-155-0199", { phone: "" });
+  assertFields("Phone: 604-155-0199", { phone: "" });
+  assertFields("Phone: (6O4) 555-01l9", { phone: "604-555-0119", customerNumber: "" });
+  assertFields("Phone: 604 555 01 99", { phone: "604-555-0199" });
+  assertFields("Cell | 604-SS5-01|9", { phone: "604-555-0119" });
+  assertFields("Jane Doe\n(6O4) 555-01l9", { phone: "" });
+});
+
+test("recognizes misread vin labels and awp last-7 labels", function () {
+  assertFields("V1N: WBA3A5C50DF123456", { vin: "WBA3A5C50DF123456" });
+  assertFields("VlN: DF12345", { vin: "DF12345" });
+  assertFields("Last 7: DF12345", { vin: "DF12345" });
+  assertFields("AWP | DF12345", { vin: "DF12345" });
+  assertFields("AWP order 55123 parts", { vin: "" });
+  assertFields("Vincent Lee 48291", { vin: "", name: "Vincent Lee", customerNumber: "48291" });
+});
+
+test("combines vin repairs when the check digit proves the result", function () {
+  assertFields("VIN: WBA3A5C50DFl234S6", { vin: "WBA3A5C50DF123456" });
+  assertFields("VIN: WBA3A5C50DF1Z34S6", { vin: "WBA3A5C50DF123456" });
+  assertFields("VIN: BMW5R1J0XM8B10000", { vin: "3MW5R1J0XM8B10000" });
+  assertFields("VIN: WBA3ASC50DF123456", { vin: "WBA3A5C50DF123456" });
+});
+
+test("only swaps vin characters 4 to 8 on ocr text when exactly one swap fits", function () {
+  const parser = createParserContext();
+  const run = function (code) { return vm.runInContext(code, parser.context); };
+  assert.equal(run('tryRepairVinByCheckDigit("WBA3ASC50DF123456", [], true)'), "WBA3A5C50DF123456");
+  assert.equal(run('tryRepairVinByCheckDigit("WBA3ASC50DF123456", [], false)'), "WBA3ASC50DF123456");
+  // a vin typed by hand is left as typed
+  assert.equal(run('normalizeVinCandidate("WBA3ASC50DF123456", true)'), "WBA3ASC50DF123456");
+});
+
+test("a loose short vin never becomes the customer name or number", function () {
+  assertFields("DF12345", { name: "", customerNumber: "", vin: "" });
+  assertFields("Jane Doe\nDF12345", { name: "Jane Doe", customerNumber: "" });
+});
+
+test("keeps real names that look like vehicle or street words", function () {
+  assertFields("Customer Name: Dawn Cooper", { name: "Dawn Cooper" });
+  assertFields("Dawn Cooper (4829)", { name: "Dawn Cooper", customerNumber: "4829" });
+  assertFields("Customer Name: Dr. David St. Clair", { name: "Dr. David St. Clair" });
+  assertFields("Dr. David St. Clair\n604-555-0199", { name: "Dr. David St. Clair" });
+  assertFields("Customer Name: Mi Young Kim", { name: "Mi Young Kim" });
+  assertFields("Customer: Noah Smith", { name: "Noah Smith" });
+  assertFields("Cooper S Hatch\nRolls-Royce Ghost EWB\nJane Doe", { name: "Jane Doe" });
+});
+
+test("field labels beside numbers are not names", function () {
+  assertFields("ID: 482910", { name: "", customerNumber: "482910" });
+  ["Ref: 12345", "Ext: 205", "Invoice: 55412", "Job Number 48291"].forEach(function (text) {
+    assertFields(text, { name: "", customerNumber: "" });
+  });
+});
+
+test("never returns a service advisor as the customer", function () {
+  const options = { advisorNames: ["David Kung", "Ken Chao"] };
+  assertFields("David Kung\n604-555-0199\nJane Doe", { name: "Jane Doe" }, options);
+  assertFields("Kung, David 4829\nJane Doe", { name: "Jane Doe", customerNumber: "" }, options);
+  assertFields("Customer Name: David Kung", { name: "" }, options);
+  assertFields("Service Advisor: Bob Stranger\nJane Doe", { name: "Jane Doe" });
+  assertFields("Service Advisor | Bob Stranger | Customer Name | Jane Doe", { name: "Jane Doe" });
+
+  const parser = createParserContext();
+  vm.runInContext('appState.advisors = [{ name: "Ken Chao", email: "" }]; parseTekionOrAwpText("Ken Chao\\nJane Doe");', parser.context);
+  assert.equal(parser.elements["customer-name"].value, "Jane Doe");
+});
+
+test("cleans labeled names and rejects names with digits inside", function () {
+  assertFields("Customer Name: Jane Doe [edit]", { name: "Jane Doe" });
+  assertFields("Customer Name: Jone D0e", { name: "" });
+  assertFields("Customer Name: O'CONNOR, MARY-ANNE", { name: "Mary-Anne O'Connor" });
+  assertFields("SMITH, JOHN\n604-555-0199", { name: "John Smith" });
+});
+
+test("street numbers and postal codes are not customer numbers", function () {
+  assertFields("1234 Main Street\nJane Doe", { name: "Jane Doe", customerNumber: "" });
+  assertFields("Jane Doe\n1234 Oak St\n604-555-0199", { customerNumber: "" });
+  assertFields("Jane Doe\nUnit 205, V5K 0A1", { customerNumber: "" });
+  assertFields("Diane Lane 482910", { name: "Diane Lane", customerNumber: "482910" });
+});
+
+test("reads more customer number labels and loose numbers up to 2 lines away", function () {
+  ["Profile #: 48291", "DMS # | 48291", "Cust # 48291"].forEach(function (text) {
+    assertFields(text, { customerNumber: "48291" });
+  });
+  assertFields("Alex Morgan\n604-555-0194\n482910", { name: "Alex Morgan", customerNumber: "482910", phone: "604-555-0194" });
+  assertFields("Alex Morgan\n482910\n55123", { customerNumber: "482910" });
+});
