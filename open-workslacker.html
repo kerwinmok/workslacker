@@ -63,7 +63,7 @@
 <body>
   <main class="launcher-card">
     <h1>Opening Workslacker...</h1>
-    <p id="launch-status">Looking for local USB server on 127.0.0.1 (ports 8765&ndash;8785)...</p>
+    <p id="launch-status">Looking for local USB server on 127.0.0.1 (ports 8765&ndash;8769)...</p>
     <div class="links">
       <a href="http://127.0.0.1:8765/">Open http://127.0.0.1:8765/</a>
       <a class="secondary" href="./index.html">Open Standalone (index.html)</a>
@@ -81,7 +81,7 @@
         }
         let timerId = null;
         if (controller) {
-          timerId = setTimeout(function () { controller.abort(); }, 600);
+          timerId = setTimeout(function () { controller.abort(); }, 200);
         }
         try {
           const fetchOptions = {
@@ -108,24 +108,18 @@
         }
       }
 
-      const fastPort = await probePort(8765);
-      if (fastPort !== null) {
-        window.location.replace("http://127.0.0.1:" + fastPort + "/");
-        return;
-      }
-
-      const extraPorts = [];
-      for (let p = 8766; p <= 8785; p++) {
-        extraPorts.push(probePort(p));
-      }
-      const results = await Promise.all(extraPorts);
-      let matchedPort = null;
-      for (let i = 0; i < results.length; i++) {
-        if (results[i] !== null) {
-          matchedPort = results[i];
-          break;
-        }
-      }
+      // all at once, and go to the first one that answers
+      const ports = [8765, 8766, 8767, 8768, 8769];
+      const matchedPort = await new Promise(function (resolve) {
+        let waiting = ports.length;
+        ports.forEach(async function (port) {
+          const found = await probePort(port);
+          waiting -= 1;
+          if (found !== null || waiting === 0) {
+            resolve(found);
+          }
+        });
+      });
 
       if (matchedPort !== null) {
         window.location.replace("http://127.0.0.1:" + matchedPort + "/");
