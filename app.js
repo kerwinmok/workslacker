@@ -643,8 +643,37 @@ function renderSettingsAdvisorList() {
       updateAdvisorNameAtIndex(i, nameInput.value);
     });
 
+let settingsListsStale = false;
+
+// the settings lists are only built while the popup is open; opening it catches up on anything skipped
+function skipHiddenSettingsList() {
+  const modal = byId("settings-modal");
+  if (modal && modal.classList.contains("hidden")) {
+    settingsListsStale = true;
+    return true;
+  }
+  return false;
+}
+
+function openSettingsModal() {
+  const modal = byId("settings-modal");
+  if (!modal) {
+    return;
+  }
+  modal.classList.remove("hidden");
+  if (settingsListsStale) {
+    settingsListsStale = false;
+    renderSettingsAdvisorList();
+    renderSettingsTemplateList();
+    renderCategoryOptions();
+    renderSettingsCategoryList();
+    renderSettingsServiceList();
+  }
+}
+
     const removeBtn = document.createElement("button");
     removeBtn.type = "button";
+  if (skipHiddenSettingsList()) return;
     removeBtn.className = "btn btn-danger";
     removeBtn.textContent = "remove";
     removeBtn.addEventListener("click", function () {
@@ -820,6 +849,7 @@ function renderSettingsTemplateList() {
     const actions = document.createElement("div");
     actions.className = "row-actions";
     [["use", function () {
+  if (skipHiddenSettingsList()) return;
       selectEmailTemplate(template.id);
       const modal = byId("settings-modal");
       if (modal) modal.classList.add("hidden");
@@ -831,6 +861,7 @@ function renderSettingsTemplateList() {
       renderTemplateManagement();
       updateEmailPreview();
     }]].forEach(function (action) {
+  if (skipHiddenSettingsList()) return;
       const button = document.createElement("button");
       button.type = "button";
       if (action[0] === "delete") {
@@ -875,6 +906,7 @@ function renderSettingsServiceList() {
       appState.selectedServices = appState.selectedServices.map(function (selected) {
         if (selected === previousName) {
           return service.name;
+  if (skipHiddenSettingsList()) return;
         }
         return selected;
       });
@@ -934,6 +966,7 @@ function renderSettingsCategoryList() {
       });
       appState.categories = Array.from(new Set(appState.categories));
       appState.services.forEach(function (service) { if (service.category === category) service.category = replacement.trim(); });
+  if (skipHiddenSettingsList()) return;
       appState.templates.forEach(function (template) { if (template.category === category) template.category = replacement.trim(); });
       saveSettingsToStorage();
       renderTemplateManagement();
@@ -973,8 +1006,7 @@ function renderServiceManagement() {
 }
 
 function openTemplateEditor(template, options) {
-  const modal = byId("settings-modal");
-  if (modal) modal.classList.remove("hidden");
+  openSettingsModal();
   const editor = byId("template-editor");
   if (!editor) return;
   appState.closeModalAfterTemplateSave = Boolean(options && options.closeModalOnSave);
@@ -4161,11 +4193,8 @@ function initializeDashboardEvents() {
   const closeSettingsBtn = byId("close-settings-btn");
   const settingsModal = byId("settings-modal");
 
-  if (manageAdvisorsBtn && settingsModal) {
-    manageAdvisorsBtn.addEventListener("click", function () {
-      settingsModal.classList.remove("hidden");
-    });
-      flushEmailPreview();
+  if (manageAdvisorsBtn) {
+    manageAdvisorsBtn.addEventListener("click", openSettingsModal);
   }
 
   if (closeSettingsBtn && settingsModal) {
