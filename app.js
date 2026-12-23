@@ -527,15 +527,19 @@ async function syncConfigFromUsbServer() {
       }
       if (appState.advisors.length > 0 && (appState.selectedAdvisorIndex < 0 || appState.selectedAdvisorIndex >= appState.advisors.length)) {
         selectAdvisorByIndex(0);
+        if (appState.advisors.length > 0) {
+          const isInList = appState.selectedAdvisorIndex >= 0 && appState.selectedAdvisorIndex < appState.advisors.length;
+          selectAdvisorByIndex(isInList ? appState.selectedAdvisorIndex : 0);
+        }
+        renderSettingsAdvisorList();
+        renderTemplateManagement();
+        renderServiceManagement();
+        updateEmailPreview();
       } else if (appState.selectedAdvisorIndex >= 0 && appState.selectedAdvisorIndex < appState.advisors.length) {
         selectAdvisorByIndex(appState.selectedAdvisorIndex);
       } else {
         renderAdvisorPills();
       }
-      renderSettingsAdvisorList();
-      renderTemplateManagement();
-      renderServiceManagement();
-      updateEmailPreview();
       setUsbSyncStatus("connected — advisors and templates auto-save to advisors.json.");
     }
   } catch (err) {
@@ -667,14 +671,6 @@ function renderServiceChips() {
     button.className = "chip service-chip";
     button.textContent = service.name;
     button.title = service.category || "service";
-    if (appState.selectedServices.includes(service.name)) button.classList.add("active");
-    button.addEventListener("click", function () {
-      const index = appState.selectedServices.indexOf(service.name);
-      if (index === -1) appState.selectedServices.push(service.name);
-      else appState.selectedServices.splice(index, 1);
-      button.classList.toggle("active", index === -1);
-      updateEmailPreview();
-    });
     container.appendChild(button);
   });
 }
@@ -730,6 +726,54 @@ function renderTemplateVariationPills() {
   if (modeTemplates.length > 0 && !modeTemplates.some(function (t) { return t.id === appState.activeTemplateId; })) {
     appState.activeTemplateId = modeTemplates[0].id;
   } else if (modeTemplates.length === 0) {
+  highlightSelectedServices();
+  filterServiceChips();
+}
+
+function highlightSelectedServices() {
+  highlightChips(byId("service-chips"), function (i) {
+    return appState.selectedServices.includes(appState.services[i].name);
+  });
+}
+
+function filterServiceChips() {
+  const container = byId("service-chips");
+  if (!container) return;
+  const query = ((byId("service-search") || {}).value || "").trim().toLowerCase();
+  appState.services.forEach(function (service, i) {
+    container.children[i].classList.toggle("hidden", !service.name.toLowerCase().includes(query));
+  });
+}
+
+function toggleServiceAtIndex(idx) {
+  const name = appState.services[idx].name;
+  const selectedAt = appState.selectedServices.indexOf(name);
+  if (selectedAt === -1) appState.selectedServices.push(name);
+  else appState.selectedServices.splice(selectedAt, 1);
+  highlightSelectedServices();
+  updateEmailPreview();
+}
+
+// one listener per chip list, so chips can come and go without being wired up again
+function listenForChipClicks() {
+  [
+    ["advisor-pills", ".advisor-chip", ".chip-name-btn", selectAdvisorByIndex],
+    ["service-chips", ".service-chip", ".service-chip", toggleServiceAtIndex],
+    ["template-variation-pills", ".chip", ".chip", function (idx) {
+      selectEmailTemplate(getTemplatesForMode(appState.mode)[idx].id);
+    }]
+  ].forEach(function (list) {
+    const container = byId(list[0]);
+    if (!container) {
+      return;
+    }
+    container.addEventListener("click", function (event) {
+      if (event.target.closest(list[2])) {
+        const idx = Array.prototype.indexOf.call(container.children, event.target.closest(list[1]));
+        if (idx !== -1) list[3](idx);
+      }
+    });
+  });
     appState.activeTemplateId = "";
   }
   container.innerHTML = "";
@@ -1231,11 +1275,30 @@ function updateEmailPreview() {
     previewBodyValue = fill(activeTemplate.body);
   }
 
-  if (previewSubject && !appState.previewEdited) {
-    previewSubject.value = previewSubjectValue;
+  if (!appState.previewEdited) {
+    setValue(previewSubject, previewSubjectValue);
+    setValue(previewBody, previewBodyValue);
   }
-  if (previewBody && !appState.previewEdited) {
-    previewBody.value = previewBodyValue;
+}
+
+let previewFrame = 0;
+
+// however fast i type, the preview is only rebuilt once per frame
+function scheduleEmailPreview() {
+  if (previewFrame === 0) {
+    previewFrame = window.requestAnimationFrame(function () {
+      previewFrame = 0;
+      updateEmailPreview();
+    });
+  }
+}
+
+// catch up before anything reads the preview, like the copy buttons
+function flushEmailPreview() {
+  if (previewFrame !== 0) {
+    window.cancelAnimationFrame(previewFrame);
+    previewFrame = 0;
+    updateEmailPreview();
   }
 }
 
@@ -3614,6 +3677,7 @@ function clearScreenshotPreview(statusMessage) {
 
   if (fileInput) {
     fileInput.value = "";
+  flushEmailPreview();
   }
   if (imgEl) {
     imgEl.src = "";
@@ -3790,6 +3854,7 @@ function initializeDashboardEvents() {
     if (appState.closeModalAfterTemplateSave) {
       const settingsModalEl = byId("settings-modal");
       if (settingsModalEl) settingsModalEl.classList.add("hidden");
+    flushEmailPreview();
       appState.closeModalAfterTemplateSave = false;
     }
     renderTemplateManagement();
@@ -3860,13 +3925,7 @@ function initializeDashboardEvents() {
         if (liveFieldIds[i] === "customer-vin") {
           const last7 = extractLast7Vin(inputEl.value);
           const helper = byId("vin-helper-text");
-          if (helper) {
-            if (last7.length > 0) {
-              helper.textContent = "awp last 7 digits: " + last7;
-            } else {
-              helper.textContent = "paste full vin or 7 chars for awp";
-            }
-          }
+          setText(helper, last7.length > 0 ? "awp last 7 digits: " + last7 : "paste full vin or 7 chars for awp");
         }
         updateEmailPreview();
       });
@@ -3922,7 +3981,7 @@ function initializeDashboardEvents() {
       const formatted = formatPhoneNumber(customerPhoneInput.value);
       if (formatted !== "") {
         customerPhoneInput.value = formatted;
-        updateEmailPreview();
+        scheduleEmailPreview();
       }
     };
     customerPhoneInput.addEventListener("blur", normalizePhoneField);
@@ -4087,6 +4146,7 @@ function initializeDashboardEvents() {
         document.body.classList.add("dark-theme");
         themeToggleBtn.textContent = "light mode";
         localStorage.setItem(STORAGE_KEYS.THEME, "dark");
+      flushEmailPreview();
       } else {
         document.body.classList.remove("dark-theme");
         document.body.classList.add("light-theme");
@@ -4105,6 +4165,7 @@ function initializeDashboardEvents() {
     manageAdvisorsBtn.addEventListener("click", function () {
       settingsModal.classList.remove("hidden");
     });
+      flushEmailPreview();
   }
 
   if (closeSettingsBtn && settingsModal) {
@@ -4116,6 +4177,7 @@ function initializeDashboardEvents() {
       updateEmailPreview();
       settingsModal.classList.add("hidden");
       showToast("saved advisor directory and signature settings.");
+      flushEmailPreview();
     });
   }
 
