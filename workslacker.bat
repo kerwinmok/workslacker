@@ -144,15 +144,19 @@ function Get-SavedPort {
 
 # headers and body go out together, as one block of bytes
 function New-HttpResponse {
-  param([string]$Status, [string]$ContentType, [byte[]]$Body)
+  param([string]$Status, [string]$ContentType, [byte[]]$Body, [switch]$AnyOrigin)
 
+  $accessHeaders = ""
+  if ($AnyOrigin) {
+    $accessHeaders = "Access-Control-Allow-Origin: *`r`n" +
+      "Access-Control-Allow-Methods: GET, OPTIONS`r`n" +
+      "Access-Control-Allow-Headers: Content-Type`r`n"
+  }
   $headerBytes = [System.Text.Encoding]::ASCII.GetBytes("HTTP/1.1 $Status`r`n" +
     "Content-Type: $ContentType`r`n" +
     "Content-Length: $($Body.Length)`r`n" +
     "Cache-Control: no-store`r`n" +
-    "Access-Control-Allow-Origin: *`r`n" +
-    "Access-Control-Allow-Methods: GET, POST, OPTIONS`r`n" +
-    "Access-Control-Allow-Headers: Content-Type`r`n" +
+    $accessHeaders +
     "Connection: close`r`n`r`n")
   $response = New-Object byte[] ($headerBytes.Length + $Body.Length)
   [System.Buffer]::BlockCopy($headerBytes, 0, $response, 0, $headerBytes.Length)
@@ -161,8 +165,8 @@ function New-HttpResponse {
 }
 
 function New-TextResponse {
-  param([string]$Status, [string]$Text, [string]$ContentType = "text/plain; charset=utf-8")
-  return ,(New-HttpResponse -Status $Status -ContentType $ContentType -Body $utf8NoBom.GetBytes($Text))
+  param([string]$Status, [string]$Text, [string]$ContentType = "text/plain; charset=utf-8", [switch]$AnyOrigin)
+  return ,(New-HttpResponse -Status $Status -ContentType $ContentType -Body $utf8NoBom.GetBytes($Text) -AnyOrigin:$AnyOrigin)
 }
 
 $mimeTypes = @{
@@ -242,11 +246,13 @@ function Get-Response {
   if (-not (Test-RequestAllowed -Header $Header -Path $Path)) {
     return ,(New-TextResponse -Status "403 Forbidden" -Text "403 forbidden")
   }
+  # open-workslacker.html looks for the server from a file:// page, so ping is the one answer other origins may read
+  $isPing = $Path -eq "/api/ping"
   if ($Method -eq "OPTIONS") {
-    return ,(New-TextResponse -Status "204 No Content" -Text "")
+    return ,(New-TextResponse -Status "204 No Content" -Text "" -AnyOrigin:$isPing)
   }
-  if ($Path -eq "/api/ping") {
-    return ,(New-TextResponse -Status "200 OK" -Text ("workslacker:" + $usbRoot))
+  if ($isPing) {
+    return ,(New-TextResponse -Status "200 OK" -Text ("workslacker:" + $usbRoot) -AnyOrigin)
   }
   if ($Path -eq "/api/config" -and $Method -eq "GET") {
     $response = Get-FileResponse -RelativePath "advisors.json"
