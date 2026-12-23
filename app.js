@@ -170,6 +170,7 @@ const UNIT_OR_POSTAL_REGEX = /\b(?:suite|unit|apt)\b[ \t.#]*\d|\bp\.?o\.?[ \t]*b
 
 const PHONE_CORE_PATTERN = "(?:\\+?1[-.: \\t\\u2013\\u2014]*)?[\\[(]?[2-9][0-9]{2}[\\])]?[-.: \\t\\u2013\\u2014]*[0-9]{3}[-.: \\t\\u2013\\u2014]*[0-9]{4}";
 const PHONE_EXTRACT_REGEX = new RegExp("(?:^|[^0-9A-Za-z])(" + PHONE_CORE_PATTERN + ")(?![0-9])");
+const PHONE_EXTRACT_ALL_REGEX = new RegExp(PHONE_EXTRACT_REGEX.source, "g");
 const PHONE_SCRUB_REGEX = new RegExp("(^|[^0-9A-Za-z])" + PHONE_CORE_PATTERN + "(?![0-9])", "g");
 const PHONE_LABEL_REGEX = /\b(phone|ph|mobile|cell(?:ular|phone)?|tel(?:ephone)?|home|work(?![ \t]*order)|primary|contact)(?![A-Za-z])(?:[ \t]*(?:number|num\.?|no\.?|#))?[ \t:;#=.()[\]\/-]*(?:\|[ \t:]*)?(?:\n[ \t:]*)?/gi;
 const PHONE_OCR_DIGITS = { O: "0", o: "0", I: "1", l: "1", S: "5", B: "8" };
@@ -192,12 +193,57 @@ const appState = {
   editingTemplateId: "",
   closeModalAfterTemplateSave: false,
   signature: DEFAULT_SIGNATURE,
-  screenshotDataUrl: ""
+  screenshotBlob: null
 };
 
-let activeScreenshotFileReader = null;
+let screenshotUrl = "";
 let activeScreenshotOcrRun = null;
 let screenshotOcrTermination = Promise.resolve();
+
+const elementCache = new Map();
+let modeButtonCache = null;
+
+// the page's elements never get replaced, so each one is only looked up once
+function byId(id) {
+  let element = elementCache.get(id);
+  if (!element) {
+    element = document.getElementById(id);
+    if (element) {
+      elementCache.set(id, element);
+    }
+  }
+  return element || null;
+}
+
+function getModeButtons() {
+  if (modeButtonCache === null) {
+    modeButtonCache = document.querySelectorAll(".mode-btn");
+  }
+  return modeButtonCache;
+}
+
+// skip the write when nothing changed, so the browser has nothing to redraw
+function setValue(element, value) {
+  if (element && element.value !== value) {
+    element.value = value;
+  }
+}
+
+function setText(element, text) {
+  if (element && element.textContent !== text) {
+    element.textContent = text;
+  }
+}
+
+// move the highlight between chips without rebuilding them
+function highlightChips(container, isActive) {
+  if (!container) {
+    return;
+  }
+  for (let i = 0; i < container.children.length; i++) {
+    container.children[i].classList.toggle("active", isActive(i));
+  }
+}
 
 // check whether we are running from the local usb server
 function isLocalUsbServer() {
@@ -254,7 +300,7 @@ function applyConfigObject(cfg) {
 
 // update usb sync note inside the settings popup
 function setUsbSyncStatus(text) {
-  const statusEl = document.getElementById("usb-sync-status");
+  const statusEl = byId("usb-sync-status");
   if (statusEl) {
     statusEl.textContent = text;
   }
@@ -297,7 +343,7 @@ function loadSavedSettings() {
   if (savedTheme === "light") {
     document.body.classList.remove("dark-theme");
     document.body.classList.add("light-theme");
-    const themeBtn = document.getElementById("theme-toggle-btn");
+    const themeBtn = byId("theme-toggle-btn");
     if (themeBtn) {
       themeBtn.textContent = "dark mode";
     }
@@ -351,12 +397,14 @@ function selectAdvisorByIndex(idx) {
   }
   const advisor = appState.advisors[idx];
   appState.selectedAdvisorIndex = idx;
-  const nameInput = document.getElementById("advisor-name-input");
-  if (nameInput) {
-    nameInput.value = advisor.name;
-  }
-  renderAdvisorPills();
+  const nameInput = byId("advisor-name-input");
+  setValue(nameInput, advisor.name);
+  highlightSelectedAdvisor();
   updateEmailPreview();
+}
+
+function highlightSelectedAdvisor() {
+  highlightChips(byId("advisor-pills"), function (i) { return i === appState.selectedAdvisorIndex; });
 }
 
 // add a new advisor (or select it if already present) and persist to storage/usb
@@ -378,7 +426,7 @@ function addOrSelectAdvisorByName(rawName) {
 
   appState.advisors.push({ name: trimmed, email: "" });
   appState.selectedAdvisorIndex = appState.advisors.length - 1;
-  const nameInput = document.getElementById("advisor-name-input");
+  const nameInput = byId("advisor-name-input");
   if (nameInput) {
     nameInput.value = trimmed;
   }
@@ -399,13 +447,13 @@ function removeAdvisorAtIndex(idx) {
   if (appState.selectedAdvisorIndex === idx) {
     if (appState.advisors.length > 0) {
       appState.selectedAdvisorIndex = Math.min(idx, appState.advisors.length - 1);
-      const nameInput = document.getElementById("advisor-name-input");
+      const nameInput = byId("advisor-name-input");
       if (nameInput) {
         nameInput.value = appState.advisors[appState.selectedAdvisorIndex].name;
       }
     } else {
       appState.selectedAdvisorIndex = -1;
-      const nameInput = document.getElementById("advisor-name-input");
+      const nameInput = byId("advisor-name-input");
       if (nameInput) {
         nameInput.value = "";
       }
@@ -441,7 +489,7 @@ function updateAdvisorNameAtIndex(idx, rawName) {
 
   appState.advisors[idx].name = trimmed;
   if (appState.selectedAdvisorIndex === idx) {
-    const nameInput = document.getElementById("advisor-name-input");
+    const nameInput = byId("advisor-name-input");
     if (nameInput) {
       nameInput.value = trimmed;
     }
@@ -467,29 +515,27 @@ async function syncConfigFromUsbServer() {
       return;
     }
     const cfg = await response.json();
+    // an edit made while this was loading is newer than what the usb had
+    if (usbSyncTimer !== 0 || usbSyncInFlight) {
+      return;
+    }
+    const before = JSON.stringify(buildConfigPayload());
     if (applyConfigObject(cfg)) {
-      localStorage.setItem(STORAGE_KEYS.ADVISORS, JSON.stringify(appState.advisors));
-      localStorage.setItem(STORAGE_KEYS.CC_LIST, JSON.stringify(appState.ccContacts));
-      localStorage.setItem(STORAGE_KEYS.SIGNATURE, appState.signature);
-      localStorage.setItem(STORAGE_KEYS.TEMPLATES, JSON.stringify(appState.templates));
-      localStorage.setItem(STORAGE_KEYS.SERVICES, JSON.stringify(appState.services));
-      localStorage.setItem(STORAGE_KEYS.CATEGORIES, JSON.stringify(appState.categories));
-
-      const sigInput = document.getElementById("signature-input");
-      if (sigInput) {
-        sigInput.value = appState.signature;
-      }
-      if (appState.advisors.length > 0 && (appState.selectedAdvisorIndex < 0 || appState.selectedAdvisorIndex >= appState.advisors.length)) {
-        selectAdvisorByIndex(0);
-      } else if (appState.selectedAdvisorIndex >= 0 && appState.selectedAdvisorIndex < appState.advisors.length) {
-        selectAdvisorByIndex(appState.selectedAdvisorIndex);
-      } else {
+      lastUsbPayload = JSON.stringify(cfg);
+      writeSettingsToBrowserStorage();
+      // the usb copy is usually the same as the one already on screen
+      if (JSON.stringify(buildConfigPayload()) !== before) {
+        setValue(byId("signature-input"), appState.signature);
         renderAdvisorPills();
+        if (appState.advisors.length > 0) {
+          const isInList = appState.selectedAdvisorIndex >= 0 && appState.selectedAdvisorIndex < appState.advisors.length;
+          selectAdvisorByIndex(isInList ? appState.selectedAdvisorIndex : 0);
+        }
+        renderSettingsAdvisorList();
+        renderTemplateManagement();
+        renderServiceManagement();
+        updateEmailPreview();
       }
-      renderSettingsAdvisorList();
-      renderTemplateManagement();
-      renderServiceManagement();
-      updateEmailPreview();
       setUsbSyncStatus("connected — advisors and templates auto-save to advisors.json.");
     }
   } catch (err) {
@@ -497,41 +543,74 @@ async function syncConfigFromUsbServer() {
   }
 }
 
-// write config changes back to the usb drive when launched via usb launcher
-async function syncConfigToUsbServer() {
+const USB_SYNC_DELAY_MS = 400;
+let usbSyncTimer = 0;
+let usbSyncInFlight = false;
+let lastUsbPayload = "";
+
+// write config changes back to the usb drive when launched via usb launcher.
+// a burst of edits waits until it settles, so the drive is only written once
+function syncConfigToUsbServer() {
   if (!isLocalUsbServer()) {
     return;
   }
+  clearTimeout(usbSyncTimer);
+  usbSyncTimer = setTimeout(postConfigToUsbServer, USB_SYNC_DELAY_MS);
+}
+
+async function postConfigToUsbServer(isLeaving) {
+  clearTimeout(usbSyncTimer);
+  usbSyncTimer = 0;
+  // one write at a time, so an older save can never land on top of a newer one
+  if (usbSyncInFlight && isLeaving !== true) {
+    syncConfigToUsbServer();
+    return;
+  }
+  const payload = JSON.stringify(buildConfigPayload());
+  if (payload === lastUsbPayload) {
+    setUsbSyncStatus("saved to usb advisors.json and browser storage.");
+    return;
+  }
+  usbSyncInFlight = true;
   try {
     const response = await fetch("/api/config", {
       method: "POST",
       headers: {
         "Content-Type": "application/json"
       },
-      body: JSON.stringify(buildConfigPayload())
+      body: payload,
+      // lets the save finish after the window closes; browsers cap these at 64 kb
+      keepalive: isLeaving === true && payload.length < 60000
     });
     if (response.ok) {
+      lastUsbPayload = payload;
       setUsbSyncStatus("saved to usb advisors.json and browser storage.");
     }
   } catch (err) {
     setUsbSyncStatus("usb file write failed — saved in browser storage.");
+  } finally {
+    usbSyncInFlight = false;
   }
 }
 
 // save my advisor list, cc list, and signature to both browser storage and usb config
 function saveSettingsToStorage() {
+  writeSettingsToBrowserStorage();
+  syncConfigToUsbServer();
+}
+
+function writeSettingsToBrowserStorage() {
   localStorage.setItem(STORAGE_KEYS.ADVISORS, JSON.stringify(appState.advisors));
   localStorage.setItem(STORAGE_KEYS.CC_LIST, JSON.stringify(appState.ccContacts));
   localStorage.setItem(STORAGE_KEYS.SIGNATURE, appState.signature);
   localStorage.setItem(STORAGE_KEYS.TEMPLATES, JSON.stringify(appState.templates));
   localStorage.setItem(STORAGE_KEYS.SERVICES, JSON.stringify(appState.services));
   localStorage.setItem(STORAGE_KEYS.CATEGORIES, JSON.stringify(appState.categories));
-  syncConfigToUsbServer();
 }
 
 // update the little status bar at the bottom right
 function showToast(messageText) {
-  const toastEl = document.getElementById("toast-message");
+  const toastEl = byId("toast-message");
   if (!toastEl) {
     return;
   }
@@ -540,7 +619,7 @@ function showToast(messageText) {
 
 // build the advisor pills for quick selection
 function renderAdvisorPills() {
-  const container = document.getElementById("advisor-pills");
+  const container = byId("advisor-pills");
   if (!container) {
     return;
   }
@@ -558,18 +637,44 @@ function renderAdvisorPills() {
     nameBtn.type = "button";
     nameBtn.className = "chip-name-btn";
     nameBtn.textContent = advisor.name;
-    nameBtn.addEventListener("click", function () {
-      selectAdvisorByIndex(i);
-    });
 
     pill.appendChild(nameBtn);
     container.appendChild(pill);
   }
 }
 
+let settingsListsStale = false;
+
+// the settings lists are only built while the popup is open; opening it catches up on anything skipped
+function skipHiddenSettingsList() {
+  const modal = byId("settings-modal");
+  if (modal && modal.classList.contains("hidden")) {
+    settingsListsStale = true;
+    return true;
+  }
+  return false;
+}
+
+function openSettingsModal() {
+  const modal = byId("settings-modal");
+  if (!modal) {
+    return;
+  }
+  modal.classList.remove("hidden");
+  if (settingsListsStale) {
+    settingsListsStale = false;
+    renderSettingsAdvisorList();
+    renderSettingsTemplateList();
+    renderCategoryOptions();
+    renderSettingsCategoryList();
+    renderSettingsServiceList();
+  }
+}
+
 // show my saved advisors inside the settings popup so i can delete or add people
 function renderSettingsAdvisorList() {
-  const listEl = document.getElementById("settings-advisor-list");
+  if (skipHiddenSettingsList()) return;
+  const listEl = byId("settings-advisor-list");
   if (!listEl) {
     return;
   }
@@ -608,28 +713,66 @@ function renderSettingsAdvisorList() {
   }
 }
 
+// every service gets a chip in the same order as the list; searching only hides the ones that don't match
 function renderServiceChips() {
-  const container = document.getElementById("service-chips");
-  const query = (document.getElementById("service-search") || {}).value || "";
+  const container = byId("service-chips");
   if (!container) return;
   container.innerHTML = "";
-  appState.services.filter(function (service) {
-    return service.name.toLowerCase().includes(query.trim().toLowerCase());
-  }).forEach(function (service) {
+  appState.services.forEach(function (service) {
     const button = document.createElement("button");
     button.type = "button";
     button.className = "chip service-chip";
     button.textContent = service.name;
     button.title = service.category || "service";
-    if (appState.selectedServices.includes(service.name)) button.classList.add("active");
-    button.addEventListener("click", function () {
-      const index = appState.selectedServices.indexOf(service.name);
-      if (index === -1) appState.selectedServices.push(service.name);
-      else appState.selectedServices.splice(index, 1);
-      button.classList.toggle("active", index === -1);
-      updateEmailPreview();
-    });
     container.appendChild(button);
+  });
+  highlightSelectedServices();
+  filterServiceChips();
+}
+
+function highlightSelectedServices() {
+  highlightChips(byId("service-chips"), function (i) {
+    return appState.selectedServices.includes(appState.services[i].name);
+  });
+}
+
+function filterServiceChips() {
+  const container = byId("service-chips");
+  if (!container) return;
+  const query = ((byId("service-search") || {}).value || "").trim().toLowerCase();
+  appState.services.forEach(function (service, i) {
+    container.children[i].classList.toggle("hidden", !service.name.toLowerCase().includes(query));
+  });
+}
+
+function toggleServiceAtIndex(idx) {
+  const name = appState.services[idx].name;
+  const selectedAt = appState.selectedServices.indexOf(name);
+  if (selectedAt === -1) appState.selectedServices.push(name);
+  else appState.selectedServices.splice(selectedAt, 1);
+  highlightSelectedServices();
+  updateEmailPreview();
+}
+
+// one listener per chip list, so chips can come and go without being wired up again
+function listenForChipClicks() {
+  [
+    ["advisor-pills", ".advisor-chip", ".chip-name-btn", selectAdvisorByIndex],
+    ["service-chips", ".service-chip", ".service-chip", toggleServiceAtIndex],
+    ["template-variation-pills", ".chip", ".chip", function (idx) {
+      selectEmailTemplate(getTemplatesForMode(appState.mode)[idx].id);
+    }]
+  ].forEach(function (list) {
+    const container = byId(list[0]);
+    if (!container) {
+      return;
+    }
+    container.addEventListener("click", function (event) {
+      if (event.target.closest(list[2])) {
+        const idx = Array.prototype.indexOf.call(container.children, event.target.closest(list[1]));
+        if (idx !== -1) list[3](idx);
+      }
+    });
   });
 }
 
@@ -649,7 +792,7 @@ function getActiveTemplate() {
 
 // keep the save button label matched to whichever template is currently selected
 function updateSaveTemplateButtonLabel() {
-  const btn = document.getElementById("save-template-btn");
+  const btn = byId("save-template-btn");
   if (!btn) return;
   const active = getActiveTemplate();
   if (active) {
@@ -661,11 +804,11 @@ function updateSaveTemplateButtonLabel() {
 
 function setActiveModeUi(mode) {
   appState.mode = mode;
-  const modeButtons = document.querySelectorAll(".mode-btn");
+  const modeButtons = getModeButtons();
   for (let i = 0; i < modeButtons.length; i++) {
     modeButtons[i].classList.toggle("active", modeButtons[i].getAttribute("data-mode") === mode);
   }
-  const notesLabel = document.getElementById("custom-notes-label");
+  const notesLabel = byId("custom-notes-label");
   if (notesLabel) {
     if (mode === "quote") {
       notesLabel.textContent = "additional service details / quote notes";
@@ -678,7 +821,7 @@ function setActiveModeUi(mode) {
 }
 
 function renderTemplateVariationPills() {
-  const container = document.getElementById("template-variation-pills");
+  const container = byId("template-variation-pills");
   if (!container) return;
   const modeTemplates = getTemplatesForMode(appState.mode);
   if (modeTemplates.length > 0 && !modeTemplates.some(function (t) { return t.id === appState.activeTemplateId; })) {
@@ -691,20 +834,23 @@ function renderTemplateVariationPills() {
     const button = document.createElement("button");
     button.type = "button";
     button.className = "chip";
-    if (template.id === appState.activeTemplateId) {
-      button.classList.add("active");
-    }
     button.textContent = template.name;
-    button.addEventListener("click", function () {
-      selectEmailTemplate(template.id);
-    });
     container.appendChild(button);
+  });
+  highlightActiveTemplate();
+}
+
+function highlightActiveTemplate() {
+  const modeTemplates = getTemplatesForMode(appState.mode);
+  highlightChips(byId("template-variation-pills"), function (i) {
+    return modeTemplates[i].id === appState.activeTemplateId;
   });
   updateSaveTemplateButtonLabel();
 }
 
 function renderCategoryOptions() {
-  const list = document.getElementById("category-options");
+  if (skipHiddenSettingsList()) return;
+  const list = byId("category-options");
   if (!list) return;
   list.innerHTML = "";
   appState.categories.forEach(function (category) {
@@ -715,9 +861,10 @@ function renderCategoryOptions() {
 }
 
 function renderSettingsTemplateList() {
-  const list = document.getElementById("settings-template-list");
+  if (skipHiddenSettingsList()) return;
+  const list = byId("settings-template-list");
   if (!list) return;
-  const query = (document.getElementById("settings-template-search") || {}).value || "";
+  const query = (byId("settings-template-search") || {}).value || "";
   list.innerHTML = "";
   appState.templates.filter(function (template) {
     const modeLabel = formatModeLabel(inferTemplateMode(template));
@@ -731,7 +878,7 @@ function renderSettingsTemplateList() {
     actions.className = "row-actions";
     [["use", function () {
       selectEmailTemplate(template.id);
-      const modal = document.getElementById("settings-modal");
+      const modal = byId("settings-modal");
       if (modal) modal.classList.add("hidden");
     }], ["edit", function () { openTemplateEditor(template); }], ["delete", function () {
       if (!window.confirm("Delete template ‘" + template.name + "’?")) return;
@@ -759,9 +906,10 @@ function renderSettingsTemplateList() {
 }
 
 function renderSettingsServiceList() {
-  const list = document.getElementById("settings-service-list");
+  if (skipHiddenSettingsList()) return;
+  const list = byId("settings-service-list");
   if (!list) return;
-  const query = (document.getElementById("settings-service-search") || {}).value || "";
+  const query = (byId("settings-service-search") || {}).value || "";
   list.innerHTML = "";
   appState.services.filter(function (service) {
     return (service.name + " " + service.category).toLowerCase().includes(query.trim().toLowerCase());
@@ -807,7 +955,6 @@ function renderSettingsServiceList() {
       appState.selectedServices = appState.selectedServices.filter(function (name) { return name !== service.name; });
       saveSettingsToStorage();
       renderServiceManagement();
-      renderServiceChips();
       updateEmailPreview();
     });
     actions.appendChild(edit);
@@ -819,7 +966,8 @@ function renderSettingsServiceList() {
 }
 
 function renderSettingsCategoryList() {
-  const list = document.getElementById("settings-category-list");
+  if (skipHiddenSettingsList()) return;
+  const list = byId("settings-category-list");
   if (!list) return;
   list.innerHTML = "";
   appState.categories.forEach(function (category) {
@@ -883,51 +1031,52 @@ function renderServiceManagement() {
 }
 
 function openTemplateEditor(template, options) {
-  const modal = document.getElementById("settings-modal");
-  if (modal) modal.classList.remove("hidden");
-  const editor = document.getElementById("template-editor");
+  openSettingsModal();
+  const editor = byId("template-editor");
   if (!editor) return;
   appState.closeModalAfterTemplateSave = Boolean(options && options.closeModalOnSave);
   appState.editingTemplateId = "";
   if (template) {
     appState.editingTemplateId = template.id || "";
   }
-  const saveAsNewBtn = document.getElementById("save-as-new-template-btn");
+  const saveAsNewBtn = byId("save-as-new-template-btn");
   if (saveAsNewBtn) {
     saveAsNewBtn.classList.toggle("hidden", appState.editingTemplateId === "");
   }
-  document.getElementById("template-name-input").value = "";
+  byId("template-name-input").value = "";
   if (template) {
-    document.getElementById("template-name-input").value = template.name || "";
+    byId("template-name-input").value = template.name || "";
   }
-  const modeSelect = document.getElementById("template-mode-input");
+  const modeSelect = byId("template-mode-input");
   if (modeSelect) {
     modeSelect.value = appState.mode || "quote";
     if (template) {
       modeSelect.value = inferTemplateMode(template);
     }
   }
-  document.getElementById("template-subject-input").value = "";
-  document.getElementById("template-body-input").value = "";
+  byId("template-subject-input").value = "";
+  byId("template-body-input").value = "";
   if (template) {
-    document.getElementById("template-subject-input").value = template.subject || "";
-    document.getElementById("template-body-input").value = template.body || "";
+    byId("template-subject-input").value = template.subject || "";
+    byId("template-body-input").value = template.body || "";
   }
   editor.classList.remove("hidden");
   if (typeof editor.scrollIntoView === "function") {
     editor.scrollIntoView({ behavior: "smooth", block: "nearest" });
   }
-  document.getElementById("template-name-input").focus();
+  byId("template-name-input").focus();
 }
 
 function selectEmailTemplate(templateId) {
   const template = appState.templates.find(function (item) { return item.id === templateId; });
   if (!template) return;
   const mode = inferTemplateMode(template);
+  const modeChanged = mode !== appState.mode;
   setActiveModeUi(mode);
   appState.activeTemplateId = templateId;
   appState.previewEdited = false;
-  renderTemplateVariationPills();
+  if (modeChanged) renderTemplateVariationPills();
+  else highlightActiveTemplate();
   updateEmailPreview();
   showToast("selected template: " + template.name + ".");
 }
@@ -936,13 +1085,28 @@ function escapeRegExp(text) {
   return String(text).replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }
 
+// replace a word only where it stands alone, so "Al" never changes "Also"
+function replaceWholeWord(text, word, replacement) {
+  let result = "";
+  let from = 0;
+  let at = text.indexOf(word);
+  while (at !== -1) {
+    const end = at + word.length;
+    const standsAlone = !/[A-Za-z0-9_]/.test(text.charAt(at - 1)) && !/[A-Za-z0-9_]/.test(text.charAt(end));
+    result += text.slice(from, at) + (standsAlone ? replacement : word);
+    from = end;
+    at = text.indexOf(word, end);
+  }
+  return result + text.slice(from);
+}
+
 // swap live call details back into placeholders so advisor and problem never get hardcoded
 function makeReusableTemplateText(value, isSubject) {
-  const custNumEl = document.getElementById("customer-number");
-  const custNameEl = document.getElementById("customer-name");
-  const custPhoneEl = document.getElementById("customer-phone");
-  const custVinEl = document.getElementById("customer-vin");
-  const advisorEl = document.getElementById("advisor-name-input");
+  const custNumEl = byId("customer-number");
+  const custNameEl = byId("customer-name");
+  const custPhoneEl = byId("customer-phone");
+  const custVinEl = byId("customer-vin");
+  const advisorEl = byId("advisor-name-input");
 
   let custNum = "";
   let custName = "";
@@ -989,8 +1153,7 @@ function makeReusableTemplateText(value, isSubject) {
     });
 
   if (advisorName && advisorName.length <= 3) {
-    const shortAdvisorRegex = new RegExp("(^|[^A-Za-z0-9_])" + escapeRegExp(advisorName) + "(?=$|[^A-Za-z0-9_])", "g");
-    reusable = reusable.replace(shortAdvisorRegex, "$1{{advisorName}}");
+    reusable = replaceWholeWord(reusable, advisorName, "{{advisorName}}");
   }
 
   if (isSubject) {
@@ -1022,7 +1185,7 @@ function makeReusableTemplateText(value, isSubject) {
 
 // combine whatever service chips i clicked with my custom notes box
 function getRequestedServicesText() {
-  const customNotesInput = document.getElementById("custom-notes");
+  const customNotesInput = byId("custom-notes");
   let customText = "";
   if (customNotesInput) {
     customText = customNotesInput.value.trim();
@@ -1048,11 +1211,11 @@ function getRequestedServicesText() {
 
 // put together the subject line and email body live as i type
 function updateEmailPreview() {
-  const advisorNameEl = document.getElementById("advisor-name-input");
-  const customerNameEl = document.getElementById("customer-name");
-  const customerPhoneEl = document.getElementById("customer-phone");
-  const customerNumberEl = document.getElementById("customer-number");
-  const customerVinEl = document.getElementById("customer-vin");
+  const advisorNameEl = byId("advisor-name-input");
+  const customerNameEl = byId("customer-name");
+  const customerPhoneEl = byId("customer-phone");
+  const customerNumberEl = byId("customer-number");
+  const customerVinEl = byId("customer-vin");
 
   let advisorName = "[Service Advisor]";
   if (advisorNameEl && advisorNameEl.value.trim() !== "") {
@@ -1119,8 +1282,8 @@ function updateEmailPreview() {
     bodyLines.push(appState.signature);
   }
 
-  const previewSubject = document.getElementById("preview-subject");
-  const previewBody = document.getElementById("preview-body");
+  const previewSubject = byId("preview-subject");
+  const previewBody = byId("preview-body");
   let previewSubjectValue = subjectLine;
   let previewBodyValue = bodyLines.join("\n");
   const modeTemplates = getTemplatesForMode(appState.mode);
@@ -1171,11 +1334,30 @@ function updateEmailPreview() {
     previewBodyValue = fill(activeTemplate.body);
   }
 
-  if (previewSubject && !appState.previewEdited) {
-    previewSubject.value = previewSubjectValue;
+  if (!appState.previewEdited) {
+    setValue(previewSubject, previewSubjectValue);
+    setValue(previewBody, previewBodyValue);
   }
-  if (previewBody && !appState.previewEdited) {
-    previewBody.value = previewBodyValue;
+}
+
+let previewFrame = 0;
+
+// however fast i type, the preview is only rebuilt once per frame
+function scheduleEmailPreview() {
+  if (previewFrame === 0) {
+    previewFrame = window.requestAnimationFrame(function () {
+      previewFrame = 0;
+      updateEmailPreview();
+    });
+  }
+}
+
+// catch up before anything reads the preview, like the copy buttons
+function flushEmailPreview() {
+  if (previewFrame !== 0) {
+    window.cancelAnimationFrame(previewFrame);
+    previewFrame = 0;
+    updateEmailPreview();
   }
 }
 
@@ -1196,7 +1378,7 @@ const VIN_TRANSLITERATION = {
 const VIN_WEIGHTS = [8, 7, 6, 5, 4, 3, 2, 10, 0, 9, 8, 7, 6, 5, 4, 3, 2];
 const VIN_LOOKALIKE_DIGITS = { B: "8", S: "5", Z: "2", G: "6", D: "0", T: "7", L: "1" };
 const VIN_VDS_SWAPS = { B: "8", 8: "B", S: "5", 5: "S", G: "6", 6: "G", D: "0", 0: "D", Z: "2", 2: "Z", L: "1", 1: "L" };
-const VIN_FIELD_STOP_REGEX = /\b(?:customer|cust\.?|client|account|acct\.?|name|phone|tel|cell|mobile|email|advisor|repair\s+order|tag|plate|mileage|odometer|model|year|status|date|time|service|concern|notes|home|work|primary|fax|ref|invoice)\b|\bro\s*[:#]|\|/i;
+const VIN_FIELD_STOP_REGEX = /\b(?:customer|vehicle|cust\.?|client|account|acct\.?|name|phone|tel|cell|mobile|email|advisor|repair\s+order|tag|plate|mileage|odometer|model|year|status|date|time|service|concern|notes|home|work|primary|fax|ref|invoice)\b|\bro\s*[:#]|\|/i;
 const VIN_EXTENDED_PREFIXES = KNOWN_VIN_PREFIXES.concat(["SUX", "SYM", "SUM", "W8A", "W8S", "W8W", "W8X", "W8Y"]);
 const VIN_PREFIX_FLEX_REGEX = new RegExp(
   "(?:^|[^A-Za-z0-9])((?:" +
@@ -1206,6 +1388,11 @@ const VIN_PREFIX_FLEX_REGEX = new RegExp(
   ")[A-Za-z0-9 \\t:\\-.\n]{12,42})",
   "gi"
 );
+// an explicit vin label, with stray spaces, colons, dots, and up to 2 line wraps before its value
+const VIN_LABEL_REGEX = /\b(?:v[ \t.]*[i1l][ \t.]*n\.?|vehicle[ \t]+id(?:entification)?(?:[ \t]*(?:no\.?|num\.?|number|#))?|chassis(?:[ \t]*(?:no\.?|#))?)(?:[ \t]*(?:no\.?|num\.?|number|#))?(?:[ \t]*\(?last[ \t]*7(?:[ \t]*digits)?\)?)?(?:[ \t:;#=\-\u2013\u2014•]*\r?\n?){1,2}[ \t:;#=\-\u2013\u2014•]*(?:\|[ \t:;#=-]*)?/gi;
+// awp screens label the short vin as "Last 7" or "AWP" instead of "VIN"
+const LAST7_LABEL_REGEX = /\b(last[ \t]*(?:7|seven)(?:[ \t]*(?:digits|of|vin))*|awp(?:[ \t]*(?:#|no\.?|vin|last[ \t]*7))*)[ \t:;#=-]*\n?[ \t:;#=-]*(?:\|[ \t:;#=-]*)?([A-Za-z0-9]{7}|[A-Za-z0-9]{1,6}[ \t-]+[A-Za-z0-9]{1,6})(?![A-Za-z0-9])/gi;
+const VIN_TOKEN_REGEX = /\b([A-Za-z0-9]{17})\b/g;
 
 function replaceDigitLookalikes(text) {
   return text.replace(/[BSZGDTL]/g, function (ch) { return VIN_LOOKALIKE_DIGITS[ch]; });
@@ -1460,6 +1647,7 @@ function extractAndCleanVin(rawText) {
   const result = {
     vin: "",
     score: -1,
+    winningToken: "",
     matchedTokens: []
   };
   if (!rawText || rawText.trim() === "") {
@@ -1467,8 +1655,8 @@ function extractAndCleanVin(rawText) {
   }
 
   const text = String(rawText);
-  const candidates = [];
   const seenSpans = {};
+  let best = null;
 
   function addCandidate(rawSpan, cleanedVin, isLabeled, isMessyUnlabeled) {
     if (!cleanedVin) {
@@ -1499,12 +1687,30 @@ function extractAndCleanVin(rawText) {
       seenSpans[trimmedSpan] = true;
       result.matchedTokens.push(trimmedSpan);
     }
-    candidates.push({ vin: cleanedVin, score: score, rawSpan: trimmedSpan });
+    if (best === null || score > best.score) {
+      best = {
+        vin: cleanedVin,
+        score: score,
+        rawSpan: trimmedSpan,
+        isLabeled: isLabeled,
+        hasKnownPrefix: hasKnownPrefix,
+        isValid: isValidVinCheckDigit(cleanedVin)
+      };
+    }
   }
 
-  // Pass 1: explicitly labeled VIN (tolerates stray spaces, colons, dots, and up to 2 line wraps)
-  const labeledRegex = /\b(?:v[ \t.]*[i1l][ \t.]*n\.?|vehicle[ \t]+id(?:entification)?(?:[ \t]*(?:no\.?|num\.?|number|#))?|chassis(?:[ \t]*(?:no\.?|#))?)(?:[ \t]*(?:no\.?|num\.?|number|#))?(?:[ \t]*\(?last[ \t]*7(?:[ \t]*digits)?\)?)?(?:[ \t:;#=\-\u2013\u2014•]*\r?\n?){1,2}[ \t:;#=\-\u2013\u2014•]*(?:\|[ \t:;#=-]*)?/gi;
-  let labeledMatch = labeledRegex.exec(text);
+  function finish() {
+    if (best !== null) {
+      result.vin = best.vin;
+      result.score = best.score;
+      result.winningToken = best.rawSpan;
+    }
+    return result;
+  }
+
+  // Pass 1: explicitly labeled VIN
+  VIN_LABEL_REGEX.lastIndex = 0;
+  let labeledMatch = VIN_LABEL_REGEX.exec(text);
   while (labeledMatch !== null) {
     const startIdx = labeledMatch.index + labeledMatch[0].length;
     const rawWindow = text.slice(startIdx, startIdx + 70);
@@ -1559,19 +1765,23 @@ function extractAndCleanVin(rawText) {
       }
     }
 
-    labeledMatch = labeledRegex.exec(text);
+    labeledMatch = VIN_LABEL_REGEX.exec(text);
   }
 
-  // awp screens label the short vin as "Last 7" or "AWP" instead of "VIN"
-  const last7Regex = /\b(last[ \t]*(?:7|seven)(?:[ \t]*(?:digits|of|vin))*|awp(?:[ \t]*(?:#|no\.?|vin|last[ \t]*7))*)[ \t:;#=-]*\n?[ \t:;#=-]*(?:\|[ \t:;#=-]*)?([A-Za-z0-9]{7}|[A-Za-z0-9]{1,6}[ \t-]+[A-Za-z0-9]{1,6})(?![A-Za-z0-9])/gi;
-  let last7Match = last7Regex.exec(text);
+  // nothing later can outrank a labeled bmw/mini/rr vin that passes its check digit
+  if (best !== null && best.isValid && best.isLabeled && best.hasKnownPrefix) {
+    return finish();
+  }
+
+  LAST7_LABEL_REGEX.lastIndex = 0;
+  let last7Match = LAST7_LABEL_REGEX.exec(text);
   while (last7Match !== null) {
     const last7 = normalizeVinCandidate(last7Match[2], true);
     const isAllDigits = /^[0-9]+$/.test(last7);
     if (/^[A-Z0-9]{2}[0-9]{5}$/.test(last7) && (!isAllDigits || /last/i.test(last7Match[1]))) {
       addCandidate(last7Match[2], last7, true, false);
     }
-    last7Match = last7Regex.exec(text);
+    last7Match = LAST7_LABEL_REGEX.exec(text);
   }
 
   // Pass 2: resilient scan anchored on known BMW/MINI/RR prefixes (handles spaces, colons, or line breaks)
@@ -1593,67 +1803,62 @@ function extractAndCleanVin(rawText) {
     prefixMatch = VIN_PREFIX_FLEX_REGEX.exec(text);
   }
 
+  // the unlabeled scans below never beat a valid bmw/mini/rr vin
+  if (best !== null && best.isValid && best.hasKnownPrefix) {
+    return finish();
+  }
+
   // Pass 3: contiguous standalone 17-character alphanumeric tokens
-  const tokenRegex = /\b([A-Za-z0-9]{17})\b/g;
-  let tokenMatch = tokenRegex.exec(text);
+  VIN_TOKEN_REGEX.lastIndex = 0;
+  let tokenMatch = VIN_TOKEN_REGEX.exec(text);
   while (tokenMatch !== null) {
     const rawToken = tokenMatch[1];
     const cleaned = normalizeVinCandidate(rawToken, false, { fromOcr: true });
     if (cleaned !== "") {
       addCandidate(rawToken, cleaned, false, false);
     }
-    tokenMatch = tokenRegex.exec(text);
+    tokenMatch = VIN_TOKEN_REGEX.exec(text);
   }
 
   // Pass 4: unlabeled messy/spaced/colon-broken generic 17-char VINs (must pass check digit or known WMI)
-  const lines = text.split("\n");
-  for (let i = 0; i < lines.length; i++) {
-    const windows = [lines[i]];
-    if (i + 1 < lines.length) {
-      windows.push(lines[i] + "\n" + lines[i + 1]);
+  // one walk over the whole text covers every line and every pair of neighboring lines
+  const chunks = extractRawChunks(text);
+  for (let e = 0; e < chunks.length; e++) {
+    const chunk = chunks[e];
+    chunk.isStop = chunk.text.length > 17 || VIN_FIELD_STOP_REGEX.test(chunk.text) || /^(?=.*[a-z])[A-Za-z]{4,}$/.test(chunk.text);
+    if (e > 0) {
+      const between = text.slice(chunks[e - 1].end, chunk.start);
+      chunk.joinsPrevious = between.length <= 5 && /^[ \t:\-.\n]+$/.test(between);
+      chunk.newlinesBefore = between.split("\n").length - 1;
     }
-    for (let w = 0; w < windows.length; w++) {
-      const winText = windows[w];
-      const chunks = extractRawChunks(winText);
-      for (let s = 0; s < chunks.length; s++) {
-        let compact = "";
-        for (let e = s; e < chunks.length; e++) {
-          if ((e - s + 1) > 6 || VIN_FIELD_STOP_REGEX.test(chunks[e].text) || /^(?=.*[a-z])[A-Za-z]{4,}$/.test(chunks[e].text)) {
-            break;
-          }
-          if (e > s) {
-            const between = winText.slice(chunks[e - 1].end, chunks[e].start);
-            if (!/^[ \t:\-.\n]+$/.test(between) || between.length > 5) {
-              break;
-            }
-          }
-          compact += chunks[e].text;
-          if (compact.length === 17) {
-            const spanText = winText.slice(chunks[s].start, chunks[e].end);
-            const cleaned = normalizeVinCandidate(spanText, false, { fromOcr: true });
-            if (cleaned !== "") {
-              addCandidate(spanText, cleaned, false, true);
-            }
-            break;
-          }
-          if (compact.length > 17) {
-            break;
-          }
+  }
+  for (let s = 0; s < chunks.length; s++) {
+    let length = 0;
+    let newlines = 0;
+    for (let e = s; e < chunks.length && e < s + 6; e++) {
+      if (chunks[e].isStop) {
+        break;
+      }
+      if (e > s) {
+        newlines += chunks[e].newlinesBefore;
+        if (!chunks[e].joinsPrevious || newlines > 1) {
+          break;
         }
+      }
+      length += chunks[e].text.length;
+      if (length === 17) {
+        const spanText = text.slice(chunks[s].start, chunks[e].end);
+        const cleaned = normalizeVinCandidate(spanText, false, { fromOcr: true });
+        if (cleaned !== "") {
+          addCandidate(spanText, cleaned, false, true);
+        }
+      }
+      if (length >= 17) {
+        break;
       }
     }
   }
-
-  if (candidates.length === 0) {
-    return result;
-  }
-
-  candidates.sort(function (a, b) {
-    return b.score - a.score;
-  });
-  result.vin = candidates[0].vin;
-  result.score = candidates[0].score;
-  return result;
+  return finish();
 }
 
 // normalize a variable-length customer # token (2-7 digits, preserves internal dashes, strips #, brackets, spaces, stray colons)
@@ -1773,6 +1978,14 @@ function normalizeCustomerName(rawName) {
   return cleaned;
 }
 
+// a customer # with a marker, like "(4829)", "[48-2910]", or "#482 910", and one that is only digits
+const MARKED_NUMBER_SOURCE = "(?:\\([^()]+\\)|\\[[^\\[\\]]+\\]|#[ \\t]*[0-9OoQqIil|]+(?:[ \\t:\\-\\u2010-\\u2015\\u2212]+[0-9OoQqIil|]+)*)";
+const PLAIN_NUMBER_SOURCE = "\\d+(?:[ \\t:\\-\\u2010-\\u2015\\u2212]+\\d+|\\-\\d+)*";
+const ANY_NUMBER_SOURCE = "(?:" + MARKED_NUMBER_SOURCE + "|" + PLAIN_NUMBER_SOURCE + ")";
+const TRAILING_NUMBER_REGEX = new RegExp("^(.*?[A-Za-z]\\.?)(?:[,\\s:\\-\\u2013\\u2014]*(" + MARKED_NUMBER_SOURCE + ")|[,\\s:\\-\\u2013\\u2014]+(" + PLAIN_NUMBER_SOURCE + "))$");
+const LEADING_NUMBER_REGEX = new RegExp("^(" + ANY_NUMBER_SOURCE + ")[,\\s:\\-\\u2013\\u2014]+([A-Za-z][A-Za-z\\s.,'-]+)$");
+const INLINE_NUMBER_REGEX = new RegExp("^([A-Za-z][A-Za-z\\s.,'-]{1,40}?)(?:[,\\s:\\-\\u2013\\u2014]+|(?=[#(\\[]))(" + ANY_NUMBER_SOURCE + ")(?=$|[\\s|;,:])");
+
 // separate a variable-length customer number (with optional dashes, brackets, colons, spaces, or #) attached to the customer's name
 function splitNameAndCustomerNumber(rawInput, options) {
   const result = {
@@ -1784,9 +1997,6 @@ function splitNameAndCustomerNumber(rawInput, options) {
   }
 
   const text = rawInput.replace(/\s+/g, " ").trim();
-  const markedTokenSource = "(?:\\([^()]+\\)|\\[[^\\[\\]]+\\]|#[ \\t]*[0-9OoQqIil|]+(?:[ \\t:\\-\\u2010-\\u2015\\u2212]+[0-9OoQqIil|]+)*)";
-  const plainTokenSource = "\\d+(?:[ \\t:\\-\\u2010-\\u2015\\u2212]+\\d+|\\-\\d+)*";
-  const tokenSource = "(?:" + markedTokenSource + "|" + plainTokenSource + ")";
 
   const splitInto = function (candidateName, rawNum) {
     if (!/[A-Za-z]{2}/.test(candidateName) || /\d/.test(candidateName)) {
@@ -1802,19 +2012,19 @@ function splitNameAndCustomerNumber(rawInput, options) {
 
   // case 1: trailing customer # (e.g. "John Smith (4829)", "Jane Doe : : [48-2910]", "SMITH, JOHN - 12345678").
   // a bare number must be separated from the name, so a short vin like "DF12345" stays whole.
-  const trailingMatch = text.match(new RegExp("^(.*?[A-Za-z]\\.?)(?:[,\\s:\\-\\u2013\\u2014]*(" + markedTokenSource + ")|[,\\s:\\-\\u2013\\u2014]+(" + plainTokenSource + "))$"));
+  const trailingMatch = text.match(TRAILING_NUMBER_REGEX);
   if (trailingMatch && splitInto(trailingMatch[1], trailingMatch[2] || trailingMatch[3])) {
     return result;
   }
 
   // case 2: leading customer # (e.g. "#9821 Alex Brown", "(48291O) John Smith", "[48-2910] : - Jane Doe")
-  const leadingMatch = text.match(new RegExp("^(" + tokenSource + ")[,\\s:\\-\\u2013\\u2014]+([A-Za-z][A-Za-z\\s.,'-]+)$"));
+  const leadingMatch = text.match(LEADING_NUMBER_REGEX);
   if (leadingMatch && splitInto(leadingMatch[2], leadingMatch[1])) {
     return result;
   }
 
   // case 3: inline "Name [482910] | Active" with extra ocr columns/labels afterward; never match unclosed brackets
-  const inlineMatch = text.match(new RegExp("^([A-Za-z][A-Za-z\\s.,'-]{1,40}?)(?:[,\\s:\\-\\u2013\\u2014]+|(?=[#(\\[]))(" + tokenSource + ")(?=$|[\\s|;,:])"));
+  const inlineMatch = text.match(INLINE_NUMBER_REGEX);
   if (inlineMatch && splitInto(inlineMatch[1], inlineMatch[2])) {
     return result;
   }
@@ -1922,15 +2132,15 @@ function extractPhoneFromText(rawText, vinTokens) {
   (vinTokens || []).forEach(function (token) {
     loose = loose.split(token).join(blank(token));
   });
-  const looseRegex = new RegExp(PHONE_EXTRACT_REGEX.source, "g");
-  let looseMatch = looseRegex.exec(loose);
+  PHONE_EXTRACT_ALL_REGEX.lastIndex = 0;
+  let looseMatch = PHONE_EXTRACT_ALL_REGEX.exec(loose);
   while (looseMatch !== null) {
     const formatted = formatValidPhone(looseMatch[1]);
     const isTimestamp = /^20[0-3]\d(?:0[1-9]|1[0-2])(?:0[1-9]|[12]\d|3[01])\d{2}$/.test(looseMatch[1]);
     if (formatted !== "" && !isTimestamp) {
       addCandidate({ formatted: formatted, rawToken: looseMatch[1] }, looseMatch.index + looseMatch[0].length - 1, false);
     }
-    looseMatch = looseRegex.exec(loose);
+    looseMatch = PHONE_EXTRACT_ALL_REGEX.exec(loose);
   }
 
   if (candidates.length === 0) {
@@ -2027,7 +2237,7 @@ function extractCleanPersonNameCandidate(rawSegment) {
 }
 
 // strip non-customer tokens (emails, vins, phones, RO#, Tag#, stock codes, mileage, dates) before matching name or customer #
-function scrubNonCustomerText(rawText, matchedVinTokens) {
+function scrubNonCustomerText(rawText, matchedTokens, winningVinRegex) {
   let scrubbed = String(rawText || "")
     .replace(/\S+@\S+\.\S+/g, " ")
     .replace(/\b[A-HJ-NPR-Z0-9]{17}\b/gi, " ")
@@ -2043,40 +2253,58 @@ function scrubNonCustomerText(rawText, matchedVinTokens) {
     .replace(/\b(?:Mon|Tue|Wed|Thu|Fri|Sat|Sun)\b[^\r\n|]*/gi, " ")
     .replace(/\b\d{1,2}:\d{2}\s*(?:AM|PM)?\b/gi, " ");
 
-  if (Array.isArray(matchedVinTokens)) {
-    for (let v = 0; v < matchedVinTokens.length; v++) {
-      const rawVinToken = matchedVinTokens[v];
-      if (!rawVinToken) {
-        continue;
-      }
-      scrubbed = scrubbed.split(rawVinToken).join(" ");
-      const compactVin = String(rawVinToken).replace(/[^A-Za-z0-9]/g, "");
-      if (compactVin.length >= 7 && compactVin.length <= 24) {
-        const flexiblePattern = compactVin.split("").map(escapeRegExp).join("[\\s:\\-.\u2013\u2014]*");
-        scrubbed = scrubbed.replace(new RegExp(flexiblePattern, "gi"), " ");
-      }
+  (matchedTokens || []).forEach(function (token) {
+    if (token) {
+      scrubbed = scrubbed.split(token).join(" ");
     }
+  });
+  return winningVinRegex ? scrubbed.replace(winningVinRegex, " ") : scrubbed;
+}
+
+// match the winning vin however it is spaced or punctuated elsewhere in the text
+function buildSpacedVinRegex(token) {
+  const compact = String(token || "").replace(/[^A-Za-z0-9]/g, "");
+  if (compact.length < 7 || compact.length > 24) {
+    return null;
   }
-  return scrubbed;
+  return new RegExp(compact.split("").join("[\\s:\\-.\u2013\u2014]*"), "gi");
 }
 
 function advisorNameKey(name) {
   return normalizeCustomerName(String(name || "")).toLowerCase().replace(/[^a-z]+/g, " ").trim();
 }
 
-// take service advisors out of the text so they are never read as the customer
-function scrubAdvisorText(text, advisorNames) {
-  let scrubbed = String(text || "").replace(
-    /\b(?:service[ \t]+)?(?:advisor|adviser|technician)(?:[ \t]+name)?(?:[ \t]*[:#=-][ \t]*(?:\|[ \t]*)?\n?|[ \t]*\|[ \t]*|[ \t]*\n|[ \t]+)(?:(?!\b(?:customer|cust|client|name|phone|mobile|cell|tel|email|vin|vehicle|ro|tag|status|id)\b)[^|\n])*/gi,
-    function (match) { return match.indexOf("\n") === -1 ? " | " : " | \n"; }
-  );
-  (advisorNames || []).forEach(function (name) {
+const ADVISOR_LABEL_REGEX = /\b(?:service[ \t]+)?(?:advisor|adviser|technician)(?:[ \t]+name)?(?:[ \t]*[:#=-][ \t]*(?:\|[ \t]*)?\n?|[ \t]*\|[ \t]*|[ \t]*\n|[ \t]+)(?:(?!\b(?:customer|cust|client|name|phone|mobile|cell|tel|email|vin|vehicle|ro|tag|status|id)\b)[^|\n])*/gi;
+
+let advisorMatcherCache = { signature: null, keys: [], regexes: [] };
+
+// the advisor list rarely changes, so its name keys and regexes are only built when it does
+function getAdvisorMatchers(advisorNames) {
+  const names = advisorNames || [];
+  const signature = names.join("\n");
+  if (advisorMatcherCache.signature === signature) {
+    return advisorMatcherCache;
+  }
+  const regexes = [];
+  names.forEach(function (name) {
     const words = String(name || "").trim().split(/\s+/).map(escapeRegExp);
     if (words.length < 2) {
       return;
     }
     const lastFirst = words[words.length - 1] + "[ \\t]*,[ \\t]*" + words.slice(0, -1).join("[ \\t]+");
-    scrubbed = scrubbed.replace(new RegExp("(^|[^\\w'-])(?:" + words.join("[ \\t]+") + "|" + lastFirst + ")(?![\\w'-]|[ \\t]+(?:jr|sr|ii|iii)\\b)(?:[ \\t]*[#(\\[]?[ \\t]*\\d{2,7}(?![\\d.-])[)\\]]?)?", "gi"), "$1 | ");
+    regexes.push(new RegExp("(^|[^\\w'-])(?:" + words.join("[ \\t]+") + "|" + lastFirst + ")(?![\\w'-]|[ \\t]+(?:jr|sr|ii|iii)\\b)(?:[ \\t]*[#(\\[]?[ \\t]*\\d{2,7}(?![\\d.-])[)\\]]?)?", "gi"));
+  });
+  advisorMatcherCache = { signature: signature, keys: names.map(advisorNameKey), regexes: regexes };
+  return advisorMatcherCache;
+}
+
+// take service advisors out of the text so they are never read as the customer
+function scrubAdvisorText(text, advisorRegexes) {
+  let scrubbed = String(text || "").replace(ADVISOR_LABEL_REGEX, function (match) {
+    return match.indexOf("\n") === -1 ? " | " : " | \n";
+  });
+  advisorRegexes.forEach(function (regex) {
+    scrubbed = scrubbed.replace(regex, "$1 | ");
   });
   return scrubbed;
 }
@@ -2136,29 +2364,34 @@ function findBestUnlabeledCustomerNumber(rawText, customerName) {
   const excludedContext = /\b(?:vin|phone|mobile|tel|cell|fax|ext|extension|odometer|mileage|model|year|ro|repair order|order|ref|reference|invoice|po|job|tag|plate|appointment|date|time|stock|total|amount|balance|qty|hours)\b|\$/i;
   const numberRegex = /(?:^|[^\dA-Za-z])([#(\[]?\s*\d+(?:[-\u2013\u2014]\d+)*\s*[)\]]?)(?=$|[^\dA-Za-z])/g;
 
-  const hasName = function (line) {
-    if (nameWords.length === 0) {
-      return extractCleanPersonNameCandidate(line) !== "";
+  // each line is a neighbor of up to 4 others, so remember the answer
+  const nameChecks = new Array(lines.length);
+  const hasName = function (index) {
+    if (nameChecks[index] === undefined) {
+      const lower = lines[index].toLowerCase();
+      nameChecks[index] = nameWords.length === 0
+        ? extractCleanPersonNameCandidate(lines[index]) !== ""
+        : nameWords.every(function (word) { return lower.indexOf(word) !== -1; });
     }
-    const lower = line.toLowerCase();
-    return nameWords.every(function (word) { return lower.indexOf(word) !== -1; });
+    return nameChecks[index];
   };
 
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i];
-    if (excludedContext.test(line) || isAddressText(line)) {
+    // a line without two digits in it has no customer # to offer
+    if (!/\d\D*\d/.test(line) || excludedContext.test(line) || isAddressText(line)) {
       continue;
     }
 
     let score = 0;
     if (/\b(?:customer|cust|account|client)\b/i.test(line)) {
       score = 120;
-    } else if (hasName(line)) {
+    } else if (hasName(i)) {
       score = 90;
     } else {
       for (let distance = 1; distance <= 2 && score === 0; distance++) {
         const isNear = [i - distance, i + distance].some(function (n) {
-          return n >= 0 && n < lines.length && !excludedContext.test(lines[n]) && hasName(lines[n]);
+          return n >= 0 && n < lines.length && !excludedContext.test(lines[n]) && hasName(n);
         });
         if (isNear) {
           score = distance === 1 ? 55 : 40;
@@ -2239,8 +2472,13 @@ function cleanLabeledNameValue(rawValue) {
     .replace(/\s*\[\s*(?:edit|view|copy)\s*\]/gi, "")
     .replace(/\s*[(\[][^0-9)\]]{0,12}[)\]]\s*$/g, "")
     .replace(/\s*[^\w)\]]+\s*$/, "")
-    .trim();
+    .trim()
+    // first and last name with a stray mark between them, or no space at all
+    .replace(/^([A-Za-z'.]+)[ \t]+[:\-][ \t]+([A-Za-z'.]+)$/, "$1 $2")
+    .replace(/^(?!(?:Mac|Van|Von|Fitz|Del|Des)[A-Z])([A-Z][a-z]{2,})([A-Z][a-z]{2,})$/, "$1 $2");
 }
+
+const NAME_LABEL_REGEX = /\b(?:(?:customer|cust\.?|client)[ \t:.\-]*name|(?:customer|client)(?![ \t:.\-\r\n|]*(?:(?:id|no\.?|num\.?|number)(?![A-Za-z])|#))|name)(?:(?:[ \t]*[:#=\-][ \t]*)+(?:\|[ \t]*)?(?:\r?\n[ \t]*)?|[ \t]*\|[ \t]*|\r?\n[ \t]*)([^\r\n]+)/gi;
 
 // read the vin, phone, customer #, and name out of one block of text without touching the page.
 // options.advisorNames are never returned as the customer; options.preferredNameText is searched first for a loose name.
@@ -2261,9 +2499,9 @@ function extractFieldsFromText(rawText, options) {
     return fields;
   }
 
-  const advisorKeys = (settings.advisorNames || []).map(advisorNameKey);
+  const advisors = getAdvisorMatchers(settings.advisorNames);
   const isAdvisor = function (name) {
-    return advisorKeys.indexOf(advisorNameKey(name)) !== -1;
+    return advisors.keys.length > 0 && advisors.keys.indexOf(advisorNameKey(name)) !== -1;
   };
 
   const vinInfo = extractAndCleanVin(text);
@@ -2277,8 +2515,9 @@ function extractFieldsFromText(rawText, options) {
   }
 
   const usedTokens = vinInfo.matchedTokens.concat(phoneInfo ? phoneInfo.allTokens : []);
+  const winningVinRegex = buildSpacedVinRegex(vinInfo.winningToken);
   const scrub = function (block) {
-    return scrubNonCustomerText(scrubAdvisorText(block, settings.advisorNames), usedTokens);
+    return scrubNonCustomerText(scrubAdvisorText(block, advisors.regexes), usedTokens, winningVinRegex);
   };
   const scrubbedText = scrub(text);
 
@@ -2287,8 +2526,8 @@ function extractFieldsFromText(rawText, options) {
   fields.customerNumberLabeled = fields.customerNumber !== "";
 
   // labeled customer name first, splitting out any attached variable-length customer #
-  const nameRegex = /\b(?:(?:customer|cust\.?|client)[ \t]*name|(?:customer|client)(?![ \t:.\-\r\n|]*(?:(?:id|no\.?|num\.?|number)(?![A-Za-z])|#))|name)(?:(?:[ \t]*[:#\-][ \t]*)+(?:\|[ \t]*)?(?:\r?\n[ \t]*)?|[ \t]*\|[ \t]*|\r?\n[ \t]*)([^\r\n]+)/gi;
-  let nameMatch = nameRegex.exec(scrubbedText);
+  NAME_LABEL_REGEX.lastIndex = 0;
+  let nameMatch = NAME_LABEL_REGEX.exec(scrubbedText);
   while (nameMatch !== null && fields.name === "") {
     const labeledValue = cleanLabeledNameValue(nameMatch[1]);
     if (!/^(?:(?:customer|cust\.?|client|account|acct\.?|phone|mobile|tel|cell|vin|repair|tag|email|address|advisor|vehicle|model|year|id|name)\b|ro[ \t]*(?:$|[:#\d]))/i.test(labeledValue)) {
@@ -2303,7 +2542,7 @@ function extractFieldsFromText(rawText, options) {
         fields.customerNumberLabeled = true;
       }
     }
-    nameMatch = nameRegex.exec(scrubbedText);
+    nameMatch = NAME_LABEL_REGEX.exec(scrubbedText);
   }
 
   // fallback: tekion/awp header format like "John Smith (4829)" or "SMITH, JOHN [48-2910]"
@@ -2345,14 +2584,15 @@ function extractFieldsFromText(rawText, options) {
 }
 
 // combine separate ocr passes field by field, so one garbled pass cannot spoil a cleaner read.
-// each pass is { fields, isRecovery }; the recovery pass only reads uppercase ids, so it only fills the vin and customer #.
+// each pass is { fields, isRecovery, only }; a close-up only counts for the field it zoomed in on, and the recovery pass only reads uppercase ids, so it only fills the vin and customer #.
 function mergeExtractedFields(passes) {
   const pickBest = function (key, scoreFields) {
     const totals = {};
     let best = "";
     passes.forEach(function (pass) {
       const value = pass.fields[key];
-      if (value === "" || (pass.isRecovery && key !== "vin" && key !== "customerNumber")) {
+      if (value === "" || (pass.only && pass.only.indexOf(key) === -1)
+        || (pass.isRecovery && key !== "vin" && key !== "customerNumber")) {
         return;
       }
       // passes that agree back each other up, but never enough to outrank a better kind of match
@@ -2406,7 +2646,7 @@ function applyExtractedFields(fields, options) {
   const clearPrevious = Boolean(options && options.clearPrevious);
   let matchedCount = 0;
   Object.keys(targets).forEach(function (id) {
-    const input = document.getElementById(id);
+    const input = byId(id);
     if (!input) {
       return;
     }
@@ -2418,7 +2658,7 @@ function applyExtractedFields(fields, options) {
     }
   });
 
-  const vinHelper = document.getElementById("vin-helper-text");
+  const vinHelper = byId("vin-helper-text");
   if (vinHelper && fields.vin !== "") {
     vinHelper.textContent = "awp last 7 digits: " + extractLast7Vin(fields.vin);
   } else if (vinHelper && clearPrevious) {
@@ -2435,7 +2675,29 @@ function parseTekionOrAwpText(rawText, options) {
     showToast("no text found to parse.");
     return;
   }
-  applyExtractedFields(extractFieldsFromText(rawText, { advisorNames: getAdvisorNames() }), options);
+  const extractOptions = { advisorNames: getAdvisorNames() };
+  const versions = [rawText];
+  if (rawText.indexOf("\t") !== -1) {
+    // tabs come from copied tables, so also try them as column dividers
+    versions.unshift(rawText.replace(/[ \t]*\t[ \t]*/g, " | "));
+  }
+  applyExtractedFields(mergeExtractedFields(versions.map(function (version) {
+    return { fields: extractFieldsFromText(version, extractOptions) };
+  })), options);
+}
+
+// drop the screenshot and free the memory behind its preview
+function releaseScreenshot() {
+  appState.screenshotBlob = null;
+  const imgEl = byId("screenshot-img");
+  if (imgEl) {
+    imgEl.onerror = null;
+    imgEl.removeAttribute("src");
+  }
+  if (screenshotUrl !== "") {
+    URL.revokeObjectURL(screenshotUrl);
+    screenshotUrl = "";
+  }
 }
 
 // show my pasted screenshot in the middle column
@@ -2447,259 +2709,147 @@ function handleScreenshotBlob(blob) {
     showToast("image is too large to scan. please use an image under 20 mb.");
     return;
   }
-  clearScreenshotPreview("loading screenshot...");
-  const reader = new FileReader();
-  activeScreenshotFileReader = reader;
-  reader.onload = function (event) {
-    if (activeScreenshotFileReader !== reader) {
-      return;
-    }
-    activeScreenshotFileReader = null;
-    reader.onload = null;
-    reader.onerror = null;
-    const dataUrl = event.target.result;
-    if (typeof dataUrl !== "string" || dataUrl === "") {
-      const statusText = document.getElementById("ocr-status-text");
-      if (statusText) statusText.textContent = "could not read screenshot. please try again.";
+  clearScreenshotPreview("loading screenshot...", { isReplacing: true });
+  appState.screenshotBlob = blob;
+  screenshotUrl = URL.createObjectURL(blob);
+
+  const imgEl = byId("screenshot-img");
+  const previewWrap = byId("screenshot-preview-wrap");
+  const placeholder = byId("paste-placeholder");
+  const clearBtn = byId("clear-screenshot-btn");
+  if (imgEl) {
+    imgEl.onerror = function () {
+      clearScreenshotPreview("could not read screenshot. please try again.");
       showToast("could not read screenshot. please try again.");
-      return;
-    }
-    appState.screenshotDataUrl = dataUrl;
-    const imgEl = document.getElementById("screenshot-img");
-    const previewWrap = document.getElementById("screenshot-preview-wrap");
-    const placeholder = document.getElementById("paste-placeholder");
-    const ocrBtn = document.getElementById("run-ocr-btn");
-    const clearBtn = document.getElementById("clear-screenshot-btn");
-    const statusText = document.getElementById("ocr-status-text");
-
-    if (imgEl) {
-      imgEl.src = appState.screenshotDataUrl;
-    }
-    if (previewWrap) {
-      previewWrap.classList.remove("hidden");
-    }
-    if (placeholder) {
-      placeholder.classList.add("hidden");
-    }
-    if (ocrBtn) {
-      ocrBtn.disabled = false;
-    }
-    if (clearBtn) {
-      clearBtn.disabled = false;
-    }
-    if (statusText) {
-      statusText.textContent = "screenshot attached! auto-scanning with ocr...";
-    }
-    showToast("screenshot pasted - running auto-ocr...");
-    runScreenshotOcr();
-  };
-  reader.onerror = function () {
-    if (activeScreenshotFileReader !== reader) {
-      return;
-    }
-    activeScreenshotFileReader = null;
-    reader.onload = null;
-    reader.onerror = null;
-    const statusText = document.getElementById("ocr-status-text");
-    if (statusText) statusText.textContent = "could not read screenshot. please try again.";
-    showToast("could not read screenshot. please try again.");
-  };
-  try {
-    reader.readAsDataURL(blob);
-  } catch (err) {
-    if (activeScreenshotFileReader === reader) {
-      activeScreenshotFileReader = null;
-    }
-    reader.onload = null;
-    reader.onerror = null;
-    console.error("Could not read screenshot image.", err);
-    const statusText = document.getElementById("ocr-status-text");
-    if (statusText) statusText.textContent = "could not read screenshot. please try again.";
-    showToast("could not read screenshot. please try again.");
+    };
+    imgEl.src = screenshotUrl;
   }
+  if (previewWrap) {
+    previewWrap.classList.remove("hidden");
+  }
+  if (placeholder) {
+    placeholder.classList.add("hidden");
+  }
+  if (clearBtn) {
+    clearBtn.disabled = false;
+  }
+  showToast("screenshot pasted - running auto-ocr...");
+  runScreenshotOcr();
 }
 
-// pad a canvas region with solid white borders so tesseract reads edge characters cleanly
-function buildPaddedColumnDataUrl(sourceCanvas, startX, width, height, pad) {
-  const colCanvas = document.createElement("canvas");
-  colCanvas.width = width + pad * 2;
-  colCanvas.height = height + pad * 2;
-  const colCtx = colCanvas.getContext("2d");
-  if (!colCtx) {
-    colCanvas.width = 0;
-    colCanvas.height = 0;
-    return "";
-  }
-  try {
-    colCtx.fillStyle = "#ffffff";
-    colCtx.fillRect(0, 0, colCanvas.width, colCanvas.height);
-    colCtx.drawImage(sourceCanvas, startX, 0, width, height, pad, pad, width, height);
-    return colCanvas.toDataURL("image/png");
-  } finally {
-    colCanvas.width = 0;
-    colCanvas.height = 0;
-  }
-}
-
-// detect full-height gray vertical divider lines inside wide short banners.
-// expects the original grayscale; contrast stretching would push the pale lines out of range.
-function detectVerticalBannerDividers(rawGray, width, height, scale) {
-  const dividers = [];
-  const yStart = Math.floor(height * 0.1);
-  const yEnd = Math.ceil(height * 0.9);
-  const sampleRows = Math.max(1, yEnd - yStart);
-  const xMin = Math.floor(width * 0.05);
-  const xMax = Math.ceil(width * 0.95);
-  const minGap = Math.max(80 * scale, Math.floor(width * 0.14));
-  const reach = Math.max(3, Math.round(4 * scale));
-
-  const columnAverage = new Float32Array(width);
-  for (let x = 0; x < width; x++) {
-    let sum = 0;
-    for (let y = yStart; y < yEnd; y++) {
-      sum += rawGray[y * width + x];
-    }
-    columnAverage[x] = sum / sampleRows;
-  }
-
-  for (let x = xMin; x < xMax; x++) {
-    const avg = columnAverage[x];
-    // a divider is a thin line, so the page on both sides must be lighter (skips gray panels and backgrounds)
-    const left = columnAverage[Math.max(0, x - reach)];
-    const right = columnAverage[Math.min(width - 1, x + reach)];
-    if (avg >= 242 || avg > left - 5 || avg > right - 5) {
-      continue;
-    }
-    let grayCount = 0;
-    for (let y = yStart; y < yEnd; y++) {
-      const g = rawGray[y * width + x];
-      if (g >= 140 && g <= 240) {
-        grayCount++;
-      }
-    }
-    if (grayCount / sampleRows >= 0.7 && (dividers.length === 0 || x - dividers[dividers.length - 1] >= minGap)) {
-      dividers.push(x);
-    }
-  }
-  return dividers;
-}
-
-const MAX_OCR_PIXEL_COUNT = 4500000;
+// the largest single image tesseract is given; bigger screenshots are read in bands of this size
+const MAX_OCR_PIXEL_COUNT = 2200000;
+// the most a whole screenshot is enlarged to, counting every band
+const MAX_OCR_PAGE_PIXELS = 8000000;
+const OCR_PAD = 24;
+const PAGE_REPLACED = "replaced by a newer screenshot";
+const EMAIL_IMAGE_WIDTH = 720;
 const MAX_SCREENSHOT_FILE_SIZE_BYTES = 20 * 1024 * 1024;
 // every character that normally shows up on tekion/awp screens; leaving one out makes tesseract guess a wrong one
 const OCR_CHAR_WHITELIST = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789 #:;.,-_/\\()[]{}|+=@'\"&*%$!?<>~";
 const OCR_VIN_ID_WHITELIST = "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789:#- ()[]";
 
-function rgbaToGrayscale(rgbaData, width, height) {
-  const pixelCount = width * height;
-  const gray = new Float32Array(pixelCount);
-  let brightnessTotal = 0;
+// turn rgba rows into one byte of gray per pixel, starting at an offset in the output, and count the dark ones
+function writeGrayRows(rgba, pixelCount, gray, offset) {
   let darkPixelCount = 0;
-
-  for (let p = 0; p < pixelCount; p++) {
-    const i = p * 4;
-    const alpha = rgbaData[i + 3] / 255;
-    let lum = rgbaData[i] * 0.299 + rgbaData[i + 1] * 0.587 + rgbaData[i + 2] * 0.114;
-    if (alpha < 1) {
-      lum = lum * alpha + 255 * (1 - alpha);
+  for (let p = 0, i = 0; p < pixelCount; p++, i += 4) {
+    let lum = (rgba[i] * 77 + rgba[i + 1] * 150 + rgba[i + 2] * 29 + 128) >> 8;
+    const alpha = rgba[i + 3];
+    if (alpha < 255) {
+      lum = Math.round((lum * alpha + 255 * (255 - alpha)) / 255);
     }
-    gray[p] = lum;
-    brightnessTotal += lum;
+    gray[offset + p] = lum;
     if (lum < 128) {
       darkPixelCount++;
     }
   }
+  return darkPixelCount;
+}
 
-  const avgBrightness = pixelCount > 0 ? brightnessTotal / pixelCount : 255;
-  // invert dark-mode screenshots so tesseract always reads dark text on a light background.
-  // go by what most pixels are, since a black header or sidebar can drag down the average of a light page.
-  const isDarkBackground = darkPixelCount > pixelCount / 2;
-  if (isDarkBackground) {
-    for (let p = 0; p < pixelCount; p++) {
-      gray[p] = 255 - gray[p];
-    }
+function invertGray(gray) {
+  for (let p = 0; p < gray.length; p++) {
+    gray[p] = 255 - gray[p];
   }
-
-  return {
-    gray: gray,
-    avgBrightness: avgBrightness,
-    isDarkBackground: isDarkBackground
-  };
 }
 
 // remove isolated single-pixel impulse noise without blurring thin 1px UI text strokes
 function despeckleGrayscale3x3(gray, width, height) {
-  const out = new Float32Array(gray);
+  const out = new Uint8Array(gray);
   const diffThreshold = 35;
   for (let y = 1; y < height - 1; y++) {
     const row = y * width;
     for (let x = 1; x < width - 1; x++) {
       const idx = row + x;
       const c = gray[idx];
+      const w = gray[idx - 1];
+      const towardWest = c - w;
+      // most pixels match their neighbor, so this one check skips nearly all of them
+      if (towardWest <= diffThreshold && towardWest >= -diffThreshold) {
+        continue;
+      }
+      const e = gray[idx + 1];
       const n = gray[idx - width];
       const s = gray[idx + width];
-      const w = gray[idx - 1];
-      const e = gray[idx + 1];
-      const brightOutlier = (c - n > diffThreshold) && (c - s > diffThreshold) && (c - w > diffThreshold) && (c - e > diffThreshold);
-      const darkOutlier = (n - c > diffThreshold) && (s - c > diffThreshold) && (w - c > diffThreshold) && (e - c > diffThreshold);
-      if (brightOutlier || darkOutlier) {
-        const neighbors = [n, s, w, e].sort(function (a, b) { return a - b; });
-        out[idx] = (neighbors[1] + neighbors[2]) * 0.5;
+      const min = Math.min(n, s, w, e);
+      const max = Math.max(n, s, w, e);
+      if (c - max > diffThreshold || min - c > diffThreshold) {
+        out[idx] = (n + s + w + e - min - max) * 0.5;
       }
     }
   }
   return out;
 }
 
-// mild 3x3 separable Gaussian unsharp mask to sharpen anti-aliased or blurry UI text
-function unsharpMaskGrayscale(gray, width, height, amount) {
+// mild 3x3 Gaussian unsharp mask to sharpen anti-aliased or blurry UI text.
+// only 3 blurred rows are kept at a time, so out may be the same array as gray.
+function unsharpMaskGrayscale(gray, width, height, amount, out) {
   const strength = typeof amount === "number" ? amount : 0.65;
-  const temp = new Float32Array(width * height);
-  const out = new Float32Array(width * height);
-
-  for (let y = 0; y < height; y++) {
+  const result = out || new Uint8Array(width * height);
+  const blurRow = function (y, target) {
     const row = y * width;
     for (let x = 0; x < width; x++) {
-      const x0 = x > 0 ? x - 1 : 0;
-      const x2 = x + 1 < width ? x + 1 : width - 1;
-      temp[row + x] = gray[row + x0] * 0.25 + gray[row + x] * 0.5 + gray[row + x2] * 0.25;
+      const left = gray[row + (x > 0 ? x - 1 : 0)];
+      const right = gray[row + (x + 1 < width ? x + 1 : x)];
+      target[x] = left + 2 * gray[row + x] + right;
     }
-  }
+  };
 
+  let above = new Uint16Array(width);
+  let middle = new Uint16Array(width);
+  let below = new Uint16Array(width);
+  blurRow(0, middle);
+  above.set(middle);
   for (let y = 0; y < height; y++) {
-    const y0 = y > 0 ? y - 1 : 0;
-    const y2 = y + 1 < height ? y + 1 : height - 1;
-    const row0 = y0 * width;
-    const row = y * width;
-    const row2 = y2 * width;
-    for (let x = 0; x < width; x++) {
-      const blurred = temp[row0 + x] * 0.25 + temp[row + x] * 0.5 + temp[row2 + x] * 0.25;
-      let val = gray[row + x] + strength * (gray[row + x] - blurred);
-      if (val < 0) val = 0;
-      else if (val > 255) val = 255;
-      out[row + x] = val;
+    if (y + 1 < height) {
+      blurRow(y + 1, below);
+    } else {
+      below.set(middle);
     }
+    const row = y * width;
+    for (let x = 0; x < width; x++) {
+      const c = gray[row + x];
+      const val = c + strength * (c - (above[x] + 2 * middle[x] + below[x]) / 16);
+      result[row + x] = val < 0 ? 0 : (val > 255 ? 255 : val + 0.5);
+    }
+    const spare = above;
+    above = middle;
+    middle = below;
+    below = spare;
   }
-  return out;
+  return result;
 }
 
-// stretch faded screenshots to full contrast. clean ones already use the full range, so they are left alone:
-// clipping them would turn soft letter edges and pale table lines solid black.
+// stretch faded screenshots to full contrast, in place. clean ones already use the full range, so they are left
+// alone: clipping them would turn soft letter edges and pale table lines solid black.
 function stretchContrastGrayscale(gray) {
   const pixelCount = gray.length;
-  const out = new Float32Array(pixelCount);
   if (pixelCount === 0) {
-    return out;
+    return gray;
   }
-
   const histogram = new Uint32Array(256);
   for (let p = 0; p < pixelCount; p++) {
-    let bin = Math.round(gray[p]);
-    if (bin < 0) bin = 0;
-    else if (bin > 255) bin = 255;
-    histogram[bin]++;
+    histogram[gray[p]]++;
   }
-
   const percentileGray = function (percentile) {
     const target = Math.max(1, Math.floor(pixelCount * percentile));
     let total = 0;
@@ -2721,64 +2871,67 @@ function stretchContrastGrayscale(gray) {
   }
   const contrastRange = highGray - lowGray;
   if (contrastRange >= 170) {
-    out.set(gray);
-    return out;
+    return gray;
   }
 
-  for (let p = 0; p < pixelCount; p++) {
-    let contrasted;
-    if (contrastRange >= 32) {
-      contrasted = (gray[p] - lowGray) * 255 / contrastRange;
-    } else {
-      contrasted = (gray[p] - 128) * 1.32 + 128;
-    }
-    if (contrasted < 0) contrasted = 0;
-    else if (contrasted > 255) contrasted = 255;
-    out[p] = contrasted;
+  // there are only 256 possible inputs, so work each one out once
+  const lookup = new Uint8ClampedArray(256);
+  for (let v = 0; v < 256; v++) {
+    lookup[v] = contrastRange >= 32 ? (v - lowGray) * 255 / contrastRange : (v - 128) * 1.32 + 128;
   }
-  return out;
+  for (let p = 0; p < pixelCount; p++) {
+    gray[p] = lookup[gray[p]];
+  }
+  return gray;
 }
 
-// O(W*H) integral-image Bradley-Roth local adaptive thresholding with a flat-background floor
-function adaptiveThresholdBradleyRoth(gray, width, height, windowRadius, tPercent) {
+// Bradley-Roth local adaptive thresholding with a flat-background floor.
+// running column sums give the same window averages as a full integral image, in one row of memory instead of a page.
+function adaptiveThresholdBradleyRoth(gray, width, height, windowRadius, tPercent, out) {
   const radius = typeof windowRadius === "number" && windowRadius >= 1
     ? Math.round(windowRadius)
     : Math.max(8, Math.round(Math.min(width, height) * 0.03));
-  const t = typeof tPercent === "number" ? tPercent : 0.12;
+  const factor = 1 - (typeof tPercent === "number" ? tPercent : 0.12);
   const minLocalDrop = 14;
-
-  const stride = width + 1;
-  const integral = new Float64Array(stride * (height + 1));
-  for (let y = 0; y < height; y++) {
-    let rowSum = 0;
-    const srcRow = y * width;
-    const dstRow = (y + 1) * stride;
-    const prevRow = y * stride;
+  const result = out || new Uint8Array(width * height);
+  const columnSums = new Uint32Array(width);
+  const moveRow = function (y, sign) {
+    const row = y * width;
     for (let x = 0; x < width; x++) {
-      rowSum += gray[srcRow + x];
-      integral[dstRow + x + 1] = integral[prevRow + x + 1] + rowSum;
+      columnSums[x] += sign * gray[row + x];
+    }
+  };
+
+  for (let y = 0; y < Math.min(radius, height); y++) {
+    moveRow(y, 1);
+  }
+  for (let y = 0; y < height; y++) {
+    if (y + radius < height) {
+      moveRow(y + radius, 1);
+    }
+    if (y - radius - 1 >= 0) {
+      moveRow(y - radius - 1, -1);
+    }
+    const rowCount = Math.min(height - 1, y + radius) - Math.max(0, y - radius) + 1;
+    const row = y * width;
+    let sum = 0;
+    for (let x = 0; x < Math.min(radius, width); x++) {
+      sum += columnSums[x];
+    }
+    for (let x = 0; x < width; x++) {
+      if (x + radius < width) {
+        sum += columnSums[x + radius];
+      }
+      if (x - radius - 1 >= 0) {
+        sum -= columnSums[x - radius - 1];
+      }
+      const columnCount = Math.min(width - 1, x + radius) - Math.max(0, x - radius) + 1;
+      const mean = sum / (columnCount * rowCount);
+      const val = gray[row + x];
+      result[row + x] = (val < mean * factor && val < mean - minLocalDrop) ? 0 : 255;
     }
   }
-
-  const out = new Float32Array(width * height);
-  const factor = 1 - t;
-  for (let y = 0; y < height; y++) {
-    const y0 = Math.max(0, y - radius);
-    const y1 = Math.min(height - 1, y + radius);
-    const rowOff = y * width;
-    const intY0 = y0 * stride;
-    const intY1 = (y1 + 1) * stride;
-    for (let x = 0; x < width; x++) {
-      const x0 = Math.max(0, x - radius);
-      const x1 = Math.min(width - 1, x + radius);
-      const count = (x1 - x0 + 1) * (y1 - y0 + 1);
-      const sum = integral[intY1 + x1 + 1] - integral[intY0 + x1 + 1] - integral[intY1 + x0] + integral[intY0 + x0];
-      const mean = sum / count;
-      const val = gray[rowOff + x];
-      out[rowOff + x] = (val < mean * factor && val < mean - minLocalDrop) ? 0 : 255;
-    }
-  }
-  return out;
+  return result;
 }
 
 // estimate skew angle in [-6, +6] degrees (0.5 deg steps) via horizontal projection variance; returns 0 for straight snips
@@ -2791,35 +2944,33 @@ function estimateSkewAngleDegrees(gray, width, height) {
   const dsScale = Math.min(1, maxDim / Math.max(width, height));
   const dw = Math.max(20, Math.round(width * dsScale));
   const dh = Math.max(12, Math.round(height * dsScale));
-  const ds = new Float32Array(dw * dh);
+  const ds = new Uint8Array(dw * dh);
 
   for (let y = 0; y < dh; y++) {
-    const sy0 = Math.floor(y / dsScale);
+    const sy0 = Math.min(height - 1, Math.floor(y / dsScale));
     const sy1 = Math.min(height, Math.max(sy0 + 1, Math.floor((y + 1) / dsScale)));
     for (let x = 0; x < dw; x++) {
-      const sx0 = Math.floor(x / dsScale);
+      const sx0 = Math.min(width - 1, Math.floor(x / dsScale));
       const sx1 = Math.min(width, Math.max(sx0 + 1, Math.floor((x + 1) / dsScale)));
       let sum = 0;
-      let count = 0;
       for (let sy = sy0; sy < sy1; sy++) {
         const rowOff = sy * width;
         for (let sx = sx0; sx < sx1; sx++) {
           sum += gray[rowOff + sx];
-          count++;
         }
       }
-      ds[y * dw + x] = sum / count;
+      ds[y * dw + x] = Math.round(sum / ((sy1 - sy0) * (sx1 - sx0)));
     }
   }
 
   const localRad = Math.max(4, Math.round(Math.min(dw, dh) * 0.08));
-  const bin = adaptiveThresholdBradleyRoth(ds, dw, dh, localRad, 0.12);
+  const ink = adaptiveThresholdBradleyRoth(ds, dw, dh, localRad, 0.12);
   const inkX = [];
   const inkY = [];
   for (let y = 1; y < dh - 1; y++) {
     const row = y * dw;
     for (let x = 1; x < dw - 1; x++) {
-      if (bin[row + x] === 0) {
+      if (ink[row + x] === 0) {
         inkX.push(x - dw * 0.5);
         inkY.push(y - dh * 0.5);
       }
@@ -2848,16 +2999,17 @@ function estimateSkewAngleDegrees(gray, width, height) {
     }
     let varianceSum = 0;
     for (let b = 0; b < maxBins; b++) {
-      const c = bins[b];
-      if (c > 0) {
-        varianceSum += c * c;
-      }
+      varianceSum += bins[b] * bins[b];
     }
     return varianceSum;
   };
 
   const zeroScore = scoreAngle(0);
   if (zeroScore <= 0) {
+    return 0;
+  }
+  // level text scores clearly higher at 0 than just to either side, so straight snips stop here
+  if (zeroScore > Math.max(scoreAngle(-1.5), scoreAngle(1.5)) * 1.12) {
     return 0;
   }
 
@@ -2880,38 +3032,49 @@ function estimateSkewAngleDegrees(gray, width, height) {
   return 0;
 }
 
-function writeGrayscaleToRgba(gray, rgbaData) {
-  const pixelCount = gray.length;
-  for (let p = 0; p < pixelCount; p++) {
-    const i = p * 4;
-    const v = gray[p];
-    rgbaData[i] = v;
-    rgbaData[i + 1] = v;
-    rgbaData[i + 2] = v;
-    rgbaData[i + 3] = 255;
-  }
-}
+// detect full-height gray vertical divider lines inside wide short banners.
+// expects the original grayscale; contrast stretching would push the pale lines out of range.
+function detectVerticalBannerDividers(rawGray, width, height, scale) {
+  const dividers = [];
+  const yStart = Math.floor(height * 0.1);
+  const yEnd = Math.ceil(height * 0.9);
+  const sampleRows = Math.max(1, yEnd - yStart);
+  const xMin = Math.floor(width * 0.05);
+  const xMax = Math.ceil(width * 0.95);
+  const minGap = Math.max(80 * scale, Math.floor(width * 0.14));
+  const reach = Math.max(3, Math.round(4 * scale));
 
-function buildPaddedCanvasDataUrl(sourceCanvas, pad) {
-  const outCanvas = document.createElement("canvas");
-  outCanvas.width = sourceCanvas.width + pad * 2;
-  outCanvas.height = sourceCanvas.height + pad * 2;
-  const outCtx = outCanvas.getContext("2d");
-  try {
-    if (outCtx) {
-      outCtx.fillStyle = "#ffffff";
-      outCtx.fillRect(0, 0, outCanvas.width, outCanvas.height);
-      outCtx.drawImage(sourceCanvas, pad, pad);
-      return outCanvas.toDataURL("image/png");
+  const columnTotal = new Uint32Array(width);
+  for (let y = yStart; y < yEnd; y++) {
+    const row = y * width;
+    for (let x = 0; x < width; x++) {
+      columnTotal[x] += rawGray[row + x];
     }
-    return sourceCanvas.toDataURL("image/png");
-  } finally {
-    outCanvas.width = 0;
-    outCanvas.height = 0;
   }
+
+  for (let x = xMin; x < xMax; x++) {
+    const avg = columnTotal[x] / sampleRows;
+    // a divider is a thin line, so the page on both sides must be lighter (skips gray panels and backgrounds)
+    const left = columnTotal[Math.max(0, x - reach)] / sampleRows;
+    const right = columnTotal[Math.min(width - 1, x + reach)] / sampleRows;
+    if (avg >= 242 || avg > left - 5 || avg > right - 5) {
+      continue;
+    }
+    let grayCount = 0;
+    for (let y = yStart; y < yEnd; y++) {
+      const g = rawGray[y * width + x];
+      if (g >= 140 && g <= 240) {
+        grayCount++;
+      }
+    }
+    if (grayCount / sampleRows >= 0.7 && (dividers.length === 0 || x - dividers[dividers.length - 1] >= minGap)) {
+      dividers.push(x);
+    }
+  }
+  return dividers;
 }
 
-// enlarge small tekion fonts as far as the pixel budget allows (tesseract reads 11-13px text poorly)
+// enlarge small tekion fonts to about 25-30px (tesseract reads 11-13px text poorly)
 function computeOcrScale(width, height) {
   let scale = 2;
   if (height < 160) {
@@ -2919,146 +3082,366 @@ function computeOcrScale(width, height) {
     const maxScaleForWidth = Math.floor(3600 / width) || 1;
     scale = Math.max(1, Math.min(scale, maxScaleForWidth));
   }
-  return Math.min(scale, Math.sqrt(MAX_OCR_PIXEL_COUNT / (width * height)));
+  return Math.min(scale, Math.sqrt(MAX_OCR_PAGE_PIXELS / (width * height)));
 }
 
-// upscale, fix dark mode, and deskew, then emit a clean grayscale copy plus sharpened and binarized fallbacks
-function preprocessImageForOcr(dataUrl) {
-  return new Promise(function (resolve, reject) {
-    const img = new Image();
-    img.onload = function () {
-      let workCanvas = null;
-      let deskewCanvas = null;
-      let grayState = null;
-      try {
-        const scale = computeOcrScale(img.width, img.height);
-        let scaledW = Math.max(1, Math.floor(img.width * scale));
-        let scaledH = Math.max(1, Math.floor(img.height * scale));
-        const pad = 24;
+// no single image may go over the pixel limit, however far it is zoomed
+function fitOcrZoom(rect, zoom) {
+  return Math.min(zoom, Math.sqrt(MAX_OCR_PIXEL_COUNT / (rect.width * rect.height)));
+}
 
-        workCanvas = document.createElement("canvas");
-        workCanvas.width = scaledW;
-        workCanvas.height = scaledH;
-        let workCtx = workCanvas.getContext("2d");
-        if (!workCtx) {
-          throw new Error("could not create image canvas for OCR");
+// split a page into full-width bands that each fit the pixel limit, cutting between lines of text and dropping blank ones.
+// gray is a small copy of the page; everything returned is in page pixels.
+function planOcrBands(gray, width, height, page, zoom) {
+  const toPage = page.height / height;
+  const maxRows = Math.max(1, Math.floor(MAX_OCR_PIXEL_COUNT / (page.width * zoom * zoom) / toPage));
+  const edges = new Uint32Array(height);
+  for (let y = 0; y < height; y++) {
+    const row = y * width;
+    for (let x = 1; x < width; x++) {
+      const step = gray[row + x] - gray[row + x - 1];
+      if (step > 24 || step < -24) {
+        edges[y]++;
+      }
+    }
+  }
+
+  const bands = [];
+  let top = 0;
+  while (top < height) {
+    let bottom = Math.min(height, top + maxRows);
+    if (bottom < height) {
+      let quietest = bottom;
+      for (let y = bottom; y > bottom - maxRows * 0.3 && y > top + 1; y--) {
+        if (edges[y] < edges[quietest]) {
+          quietest = y;
         }
-        workCtx.imageSmoothingEnabled = true;
-        workCtx.imageSmoothingQuality = "high";
-        workCtx.fillStyle = "#ffffff";
-        workCtx.fillRect(0, 0, scaledW, scaledH);
-        workCtx.drawImage(img, 0, 0, scaledW, scaledH);
+      }
+      bottom = quietest;
+    }
+    let ink = 0;
+    for (let y = top; y < bottom; y++) {
+      ink += edges[y];
+    }
+    if (ink >= 40 || height <= maxRows) {
+      bands.push({ x: 0, y: top * toPage, width: page.width, height: (bottom - top) * toPage });
+    }
+    top = bottom;
+  }
+  return bands.length > 0 ? bands : [{ x: 0, y: 0, width: page.width, height: page.height }];
+}
 
-        let imageData = workCtx.getImageData(0, 0, scaledW, scaledH);
-        grayState = rgbaToGrayscale(imageData.data, scaledW, scaledH);
-        const deskewAngleDeg = estimateSkewAngleDegrees(grayState.gray, scaledW, scaledH);
+// go by what most pixels are, since a black header or sidebar can drag down the average of a light page
+function isMostlyDark(darkPixelCount, pixelCount) {
+  return darkPixelCount > pixelCount / 2;
+}
 
-        if (Math.abs(deskewAngleDeg) >= 0.5) {
-          const rad = -deskewAngleDeg * Math.PI / 180;
-          const absCos = Math.abs(Math.cos(rad));
-          const absSin = Math.abs(Math.sin(rad));
-          const rotW = Math.max(1, Math.ceil(scaledW * absCos + scaledH * absSin));
-          const rotH = Math.max(1, Math.ceil(scaledW * absSin + scaledH * absCos));
-          if (rotW * rotH <= MAX_OCR_PIXEL_COUNT * 1.25) {
-            deskewCanvas = document.createElement("canvas");
-            deskewCanvas.width = rotW;
-            deskewCanvas.height = rotH;
-            const deskewCtx = deskewCanvas.getContext("2d");
-            if (deskewCtx) {
-              deskewCtx.fillStyle = grayState.isDarkBackground ? "#000000" : "#ffffff";
-              deskewCtx.fillRect(0, 0, rotW, rotH);
-              deskewCtx.translate(rotW * 0.5, rotH * 0.5);
-              deskewCtx.rotate(rad);
-              deskewCtx.imageSmoothingEnabled = true;
-              deskewCtx.imageSmoothingQuality = "high";
-              deskewCtx.drawImage(workCanvas, -scaledW * 0.5, -scaledH * 0.5);
+// draw one part of the page at some zoom and read it back as gray.
+// it goes through a short canvas a few rows at a time, so a full-size one never has to exist.
+function rasterizeOcrRect(page, rect, zoom, makeCanvas) {
+  const width = Math.max(1, Math.round(rect.width * zoom));
+  const height = Math.max(1, Math.round(rect.height * zoom));
+  const gray = new Uint8Array(width * height);
+  const stripRows = Math.min(height, 128);
+  const canvas = makeCanvas(width, stripRows);
+  const ctx = canvas.getContext("2d", { willReadFrequently: true });
+  if (!ctx) {
+    throw new Error("could not create image canvas for OCR");
+  }
+  let darkPixelCount = 0;
+  try {
+    ctx.imageSmoothingEnabled = true;
+    ctx.imageSmoothingQuality = "high";
+    ctx.fillStyle = page.background;
+    for (let top = 0; top < height; top += stripRows) {
+      const rows = Math.min(stripRows, height - top);
+      ctx.setTransform(1, 0, 0, 1, 0, 0);
+      ctx.fillRect(0, 0, width, stripRows);
+      ctx.setTransform(zoom, 0, 0, zoom, -rect.x * zoom, -rect.y * zoom - top);
+      ctx.translate(page.width * 0.5, page.height * 0.5);
+      ctx.rotate(-page.angle * Math.PI / 180);
+      ctx.drawImage(page.source, -page.sourceWidth * 0.5, -page.sourceHeight * 0.5);
+      const rgba = ctx.getImageData(0, 0, width, rows).data;
+      darkPixelCount += writeGrayRows(rgba, width * rows, gray, top * width);
+    }
+  } finally {
+    canvas.width = 0;
+    canvas.height = 0;
+  }
+  return { gray: gray, width: width, height: height, isDarkBackground: isMostlyDark(darkPixelCount, gray.length) };
+}
 
-              workCanvas.width = 0;
-              workCanvas.height = 0;
-              workCanvas = deskewCanvas;
-              deskewCanvas = null;
-              workCtx = deskewCtx;
-              scaledW = rotW;
-              scaledH = rotH;
-              imageData = workCtx.getImageData(0, 0, scaledW, scaledH);
-              grayState = rgbaToGrayscale(imageData.data, scaledW, scaledH);
-            }
-          }
+// wrap gray pixels in a white border and a pgm header, which tesseract reads directly with no png to encode or decode
+function buildPaddedPgm(gray, width, height, pad) {
+  const outWidth = width + pad * 2;
+  const outHeight = height + pad * 2;
+  const header = "P5\n" + outWidth + " " + outHeight + "\n255\n";
+  const pgm = new Uint8Array(header.length + outWidth * outHeight).fill(255);
+  for (let i = 0; i < header.length; i++) {
+    pgm[i] = header.charCodeAt(i);
+  }
+  for (let y = 0; y < height; y++) {
+    pgm.set(gray.subarray(y * width, (y + 1) * width), header.length + (y + pad) * outWidth + pad);
+  }
+  return pgm;
+}
+
+// look the screenshot over once at normal size: straighten it, then decide which parts to read and how far to zoom in
+function openOcrPage(source, sourceWidth, sourceHeight, makeCanvas) {
+  const page = {
+    source: source,
+    sourceWidth: sourceWidth,
+    sourceHeight: sourceHeight,
+    width: sourceWidth,
+    height: sourceHeight,
+    angle: 0,
+    background: "#ffffff"
+  };
+  const takeOverview = function () {
+    const whole = { x: 0, y: 0, width: page.width, height: page.height };
+    return rasterizeOcrRect(page, whole, fitOcrZoom(whole, 1), makeCanvas);
+  };
+
+  let overview = takeOverview();
+  page.angle = estimateSkewAngleDegrees(overview.gray, overview.width, overview.height);
+  if (page.angle !== 0) {
+    const absCos = Math.abs(Math.cos(page.angle * Math.PI / 180));
+    const absSin = Math.abs(Math.sin(page.angle * Math.PI / 180));
+    page.width = Math.ceil(sourceWidth * absCos + sourceHeight * absSin);
+    page.height = Math.ceil(sourceWidth * absSin + sourceHeight * absCos);
+    page.background = overview.isDarkBackground ? "#000000" : "#ffffff";
+    overview = takeOverview();
+  }
+  if (overview.isDarkBackground) {
+    invertGray(overview.gray);
+  }
+
+  page.zoom = computeOcrScale(page.width, page.height);
+  page.parts = [];
+  page.isSplitByColumn = false;
+  if (sourceWidth / sourceHeight >= 3.2) {
+    const toPage = page.width / overview.width;
+    const dividers = detectVerticalBannerDividers(overview.gray, overview.width, overview.height, 1 / toPage);
+    const bounds = [0].concat(dividers.map(function (x) { return x * toPage; }), [page.width]);
+    for (let b = 0; b < bounds.length - 1; b++) {
+      const left = b === 0 ? 0 : bounds[b] + 4;
+      const right = b === bounds.length - 2 ? page.width : bounds[b + 1] - 4;
+      if (right - left >= 60) {
+        page.parts.push({ x: left, y: 0, width: right - left, height: page.height });
+      }
+    }
+    page.isSplitByColumn = page.parts.length >= 2;
+  }
+  if (!page.isSplitByColumn) {
+    page.parts = planOcrBands(overview.gray, overview.width, overview.height, page, page.zoom);
+  }
+  // later passes look at everything again, so they use at most two bands
+  page.wholeZoom = Math.min(page.zoom, Math.sqrt(2 * MAX_OCR_PIXEL_COUNT / (page.width * page.height)));
+  page.wholeParts = planOcrBands(overview.gray, overview.width, overview.height, page, page.wholeZoom);
+  return page;
+}
+
+// the parts of a page that the scan needs to know about; the image itself stays behind
+function describeOcrPage(page) {
+  return {
+    width: page.width,
+    height: page.height,
+    zoom: page.zoom,
+    parts: page.parts,
+    isSplitByColumn: page.isSplitByColumn,
+    wholeZoom: page.wholeZoom,
+    wholeParts: page.wholeParts,
+    deskewAngleDeg: page.angle
+  };
+}
+
+// "clean" is what the first pass reads. "sharpened" and "binarized" are only made if a later pass asks for them.
+function renderOcrImage(page, variant, rect, zoom, makeCanvas) {
+  const image = rasterizeOcrRect(page, rect, fitOcrZoom(rect, zoom), makeCanvas);
+  let gray = image.gray;
+  // tesseract reads dark text on a light background best, so dark mode is flipped
+  if (image.isDarkBackground) {
+    invertGray(gray);
+  }
+  if (variant === "binarized") {
+    // the first buffer is done with once it has been despeckled, so the result goes back into it
+    const despeckled = despeckleGrayscale3x3(gray, image.width, image.height);
+    adaptiveThresholdBradleyRoth(despeckled, image.width, image.height, undefined, undefined, gray);
+  } else {
+    if (variant === "sharpened") {
+      gray = despeckleGrayscale3x3(gray, image.width, image.height);
+      unsharpMaskGrayscale(gray, image.width, image.height, 0.65, gray);
+    }
+    stretchContrastGrayscale(gray);
+  }
+  return buildPaddedPgm(gray, image.width, image.height, OCR_PAD);
+}
+
+// runs inside the image worker: holds one open screenshot and hands back pieces of it
+function runImageWorker() {
+  let page = null;
+  let latestOpen = 0;
+  const makeCanvas = function (width, height) { return new OffscreenCanvas(width, height); };
+  const closePage = function () {
+    if (page) {
+      page.source.close();
+      page = null;
+    }
+  };
+
+  self.onmessage = async function (event) {
+    const request = event.data;
+    try {
+      if (request.type === "open") {
+        latestOpen = request.id;
+        closePage();
+        const bitmap = await createImageBitmap(request.blob);
+        if (latestOpen !== request.id) {
+          bitmap.close();
+          throw new Error(PAGE_REPLACED);
         }
-
-        // the first pass reads this clean copy; sharpening and thresholding are only for fallback passes
-        const clean = stretchContrastGrayscale(grayState.gray);
-        const dividers = img.width / img.height >= 3.2
-          ? detectVerticalBannerDividers(grayState.gray, scaledW, scaledH, scale)
-          : [];
-
-        writeGrayscaleToRgba(clean, imageData.data);
-        workCtx.putImageData(imageData, 0, 0);
-        const fullDataUrl = buildPaddedCanvasDataUrl(workCanvas, pad);
-
-        const columnDataUrls = [];
-        if (dividers.length >= 1) {
-          const bounds = [0].concat(dividers, [scaledW]);
-          const trimEdge = 4 * scale;
-          for (let b = 0; b < bounds.length - 1; b++) {
-            let left = bounds[b] + trimEdge;
-            let right = bounds[b + 1] - trimEdge;
-            if (b === 0) left = bounds[b];
-            if (b === bounds.length - 2) right = bounds[b + 1];
-            const sliceW = right - left;
-            if (sliceW >= 60 * scale) {
-              const colUrl = buildPaddedColumnDataUrl(workCanvas, left, sliceW, scaledH, pad);
-              if (colUrl !== "") {
-                columnDataUrls.push(colUrl);
-              }
-            }
-          }
+        page = openOcrPage(bitmap, bitmap.width, bitmap.height, makeCanvas);
+        page.id = request.id;
+        self.postMessage({ id: request.id, result: describeOcrPage(page) });
+      } else if (request.type === "render") {
+        if (!page || page.id !== request.pageId) {
+          throw new Error("this screenshot is no longer open");
         }
+        const image = renderOcrImage(page, request.variant, request.rect, request.zoom, makeCanvas);
+        self.postMessage({ id: request.id, result: image }, [image.buffer]);
+      } else if (request.type === "close" && request.pageId === latestOpen) {
+        latestOpen = 0;
+        closePage();
+      }
+    } catch (err) {
+      self.postMessage({ id: request.id, error: String(err && err.message || err) });
+    }
+  };
+}
 
-        const despeckled = despeckleGrayscale3x3(grayState.gray, scaledW, scaledH);
-        const buildVariantDataUrl = function (gray) {
-          writeGrayscaleToRgba(gray, imageData.data);
-          workCtx.putImageData(imageData, 0, 0);
-          return buildPaddedCanvasDataUrl(workCanvas, pad);
-        };
-        const sharpenedDataUrl = buildVariantDataUrl(stretchContrastGrayscale(unsharpMaskGrayscale(despeckled, scaledW, scaledH, 0.65)));
-        const binarizedDataUrl = buildVariantDataUrl(adaptiveThresholdBradleyRoth(despeckled, scaledW, scaledH));
+// chrome won't start a worker from a separate file over file://, so the worker is built out of the functions above
+function buildImageWorkerSource() {
+  const constants = "const MAX_OCR_PIXEL_COUNT = " + MAX_OCR_PIXEL_COUNT + ", MAX_OCR_PAGE_PIXELS = " + MAX_OCR_PAGE_PIXELS + ", OCR_PAD = " + OCR_PAD + ", PAGE_REPLACED = " + JSON.stringify(PAGE_REPLACED) + ";";
+  return ["\"use strict\";", constants].concat([
+    writeGrayRows, invertGray, despeckleGrayscale3x3, unsharpMaskGrayscale, stretchContrastGrayscale,
+    adaptiveThresholdBradleyRoth, estimateSkewAngleDegrees, detectVerticalBannerDividers, computeOcrScale,
+    fitOcrZoom, planOcrBands, isMostlyDark, rasterizeOcrRect, buildPaddedPgm, openOcrPage, describeOcrPage, renderOcrImage,
+    runImageWorker
+  ].map(String), ["runImageWorker();"]).join("\n");
+}
 
-        resolve({
-          fullDataUrl: fullDataUrl,
-          sharpenedDataUrl: sharpenedDataUrl,
-          binarizedDataUrl: binarizedDataUrl,
-          columnDataUrls: columnDataUrls.length >= 2 ? columnDataUrls : [],
-          deskewAngleDeg: deskewAngleDeg,
-          isDarkBackground: grayState.isDarkBackground,
-          width: scaledW,
-          height: scaledH
-        });
-      } catch (err) {
-        reject(err);
-      } finally {
-        grayState = null;
-        if (workCanvas) {
-          workCanvas.width = 0;
-          workCanvas.height = 0;
-        }
-        if (deskewCanvas) {
-          deskewCanvas.width = 0;
-          deskewCanvas.height = 0;
-        }
-        img.onload = null;
-        img.onerror = null;
-        img.src = "";
+const imageWorker = { worker: null, requests: new Map(), lastId: 0, isUnavailable: false };
+
+function askImageWorker(request, options) {
+  if (!imageWorker.worker) {
+    const url = URL.createObjectURL(new Blob([buildImageWorkerSource()], { type: "text/javascript" }));
+    try {
+      imageWorker.worker = new Worker(url);
+    } finally {
+      URL.revokeObjectURL(url);
+    }
+    imageWorker.worker.onmessage = function (event) {
+      const waiting = imageWorker.requests.get(event.data.id);
+      if (!waiting) {
+        return;
+      }
+      imageWorker.requests.delete(event.data.id);
+      if (event.data.error) {
+        waiting.reject(new Error(event.data.error));
+      } else {
+        waiting.resolve(event.data.result);
       }
     };
-    img.onerror = function () {
-      img.onload = null;
-      img.onerror = null;
-      img.src = "";
-      reject(new Error("could not load screenshot for OCR"));
+    imageWorker.worker.onerror = function () {
+      imageWorker.isUnavailable = true;
+      stopImageWorker();
     };
-    img.src = dataUrl;
+  }
+  imageWorker.lastId += 1;
+  const id = imageWorker.lastId;
+  imageWorker.worker.postMessage(Object.assign({ id: id }, request));
+  if (options && options.noReply) {
+    return Promise.resolve();
+  }
+  return new Promise(function (resolve, reject) {
+    imageWorker.requests.set(id, { resolve: resolve, reject: reject });
   });
+}
+
+function stopImageWorker() {
+  if (imageWorker.worker) {
+    imageWorker.worker.terminate();
+    imageWorker.worker = null;
+  }
+  imageWorker.requests.forEach(function (waiting) {
+    waiting.reject(new Error("the image worker stopped"));
+  });
+  imageWorker.requests.clear();
+}
+
+async function openPageInWorker(blob) {
+  const opening = askImageWorker({ type: "open", blob: blob });
+  const pageId = imageWorker.lastId;
+  const page = await opening;
+  page.render = function (variant, rect, zoom) {
+    return askImageWorker({ type: "render", pageId: pageId, variant: variant, rect: rect, zoom: zoom });
+  };
+  page.close = function () {
+    if (imageWorker.worker) {
+      askImageWorker({ type: "close", pageId: pageId }, { noReply: true });
+    }
+  };
+  return page;
+}
+
+// for browsers without OffscreenCanvas: the same steps on the main thread
+async function openPageOnMainThread(blob) {
+  const url = URL.createObjectURL(blob);
+  const img = new Image();
+  try {
+    await new Promise(function (resolve, reject) {
+      img.onload = resolve;
+      img.onerror = function () { reject(new Error("could not load screenshot for OCR")); };
+      img.src = url;
+    });
+  } finally {
+    img.onload = null;
+    img.onerror = null;
+    URL.revokeObjectURL(url);
+  }
+  const makeCanvas = function (width, height) {
+    const canvas = document.createElement("canvas");
+    canvas.width = width;
+    canvas.height = height;
+    return canvas;
+  };
+  const page = openOcrPage(img, img.naturalWidth, img.naturalHeight, makeCanvas);
+  return Object.assign(describeOcrPage(page), {
+    render: async function (variant, rect, zoom) {
+      return renderOcrImage(page, variant, rect, zoom, makeCanvas);
+    },
+    close: function () {
+      page.source = null;
+      img.removeAttribute("src");
+    }
+  });
+}
+
+// open a screenshot for scanning. its pieces are cleaned up one at a time, only when a pass needs them.
+async function preprocessImageForOcr(blob) {
+  const canUseWorker = !imageWorker.isUnavailable && typeof Worker === "function"
+    && typeof OffscreenCanvas === "function" && typeof createImageBitmap === "function";
+  if (canUseWorker) {
+    try {
+      return await openPageInWorker(blob);
+    } catch (err) {
+      if (err.message === PAGE_REPLACED) {
+        throw err;
+      }
+      console.warn("Preparing the screenshot on the main thread instead.", err);
+    }
+  }
+  return openPageOnMainThread(blob);
 }
 
 // collect line objects from tesseract v5 data whether exposed via data.lines or data.blocks
@@ -3161,75 +3544,393 @@ function cleanOcrText(rawText) {
     .replace(/@{2,}/g, " ")
     .replace(/(^|[\s|])@(?=$|[\s|])/gm, "$1")
     .replace(/(?:[ \t]*:[ \t]*){2,}/g, ": ")
+    .replace(/[-=_*~]{2,}/g, " - ")
+    .replace(/_(?![^\s@]*@)/g, " ")
+    .replace(/"[ \t]*([,;])[ \t]*"/g, "$1 ")
+    .replace(/^[ \t]*"|"[ \t]*$/gm, "")
     .replace(/[ \t]+/g, " ")
     .replace(/[ \t]*\|[ \t]*/g, " | ")
-    .replace(/^[ \t:;•|]+|[ \t:;•|]+$/gm, "")
+    .replace(/^(?:[ \t:;•|]|- )+|(?:[ \t:;•|]| -(?=[ \t:;•|-]*$))+$/gm, "")
     .replace(/\n{3,}/g, "\n\n")
     .trim();
 }
 
-// run tesseract ocr on my screenshot to auto-fill the form
-function terminateScreenshotOcrWorker(run) {
-  if (!run.worker && !run.workerCreationPromise) {
-    return Promise.resolve();
+// the ocr library only downloads the first time an image is scanned, so text-only sessions never load it
+const TESSERACT_BASE_URL = "https://cdn.jsdelivr.net/npm/tesseract.js@5.1.1/dist/";
+// after this long without a scan, both workers are closed to give their memory back
+const OCR_IDLE_MS = 150000;
+const OCR_CONFIDENT = 78;
+// letter heights in pixels to zoom close-ups to. a misread at one size usually comes out right at the other.
+const CLOSE_UP_LETTER_HEIGHTS = { clean: 21, sharpened: 32 };
+const SCAN_CANCELLED = { name: "ScanCancelled" };
+
+let tesseractLoading = null;
+let ocrEngine = null;
+let ocrIdleTimer = 0;
+
+function loadTesseract() {
+  if (window.Tesseract) {
+    return Promise.resolve(window.Tesseract);
   }
-  if (!run.terminationPromise) {
-    if (run.worker) {
-      run.terminationPromise = Promise.resolve()
-        .then(function () { return run.worker.terminate(); });
-    } else {
-      run.terminationPromise = run.workerCreationPromise.then(
-        function (worker) {
-          run.worker = worker;
-          return worker.terminate();
-        },
-        function () {}
-      );
-    }
-    run.terminationPromise = run.terminationPromise.catch(function (err) {
-      console.error("Could not stop the OCR worker.", err);
+  if (!tesseractLoading) {
+    tesseractLoading = new Promise(function (resolve, reject) {
+      const script = document.createElement("script");
+      script.src = TESSERACT_BASE_URL + "tesseract.min.js";
+      script.onload = function () { resolve(window.Tesseract); };
+      script.onerror = function () {
+        script.remove();
+        tesseractLoading = null;
+        reject(new Error("could not download the ocr library"));
+      };
+      document.head.appendChild(script);
     });
-    screenshotOcrTermination = run.terminationPromise;
   }
-  return run.terminationPromise;
+  return tesseractLoading;
 }
 
-function cancelScreenshotOcr() {
+// tesseract never closes a worker that fails to start, so this one closes itself
+function buildOcrWorkerSource() {
+  return [
+    "const send = self.postMessage.bind(self);",
+    "self.postMessage = function (packet) {",
+    "  send(packet);",
+    "  if (packet && packet.status === \"reject\" && /^(?:load|loadLanguage|initialize)$/.test(packet.action)) self.close();",
+    "};",
+    "try { importScripts(\"" + TESSERACT_BASE_URL + "worker.min.js\"); }",
+    "catch (err) { setTimeout(function () { self.close(); }); throw err; }"
+  ].join("\n");
+}
+
+async function createOcrWorker() {
+  const tesseract = await loadTesseract();
+  const url = URL.createObjectURL(new Blob([buildOcrWorkerSource()], { type: "text/javascript" }));
+  try {
+    return await new Promise(function (resolve, reject) {
+      // a failed language download is only reported through errorHandler
+      tesseract.createWorker("eng", 1, { workerPath: url, workerBlobURL: false, errorHandler: reject }).then(resolve, reject);
+    });
+  } finally {
+    URL.revokeObjectURL(url);
+  }
+}
+
+// one tesseract worker is shared by every scan
+function startOcrEngine() {
+  clearTimeout(ocrIdleTimer);
+  if (!ocrEngine) {
+    const engine = { worker: null, ready: null, isDictionaryOff: false };
+    engine.ready = createOcrWorker().then(function (worker) {
+      engine.worker = worker;
+      return engine;
+    }, function (err) {
+      if (ocrEngine === engine) {
+        ocrEngine = null;
+      }
+      throw Object.assign(new Error("could not start ocr"), { cause: err, isOffline: true });
+    });
+    ocrEngine = engine;
+  }
+  return ocrEngine.ready;
+}
+
+// close the worker, or have it closed as soon as it finishes starting
+function stopOcrEngine() {
+  clearTimeout(ocrIdleTimer);
+  const engine = ocrEngine;
+  ocrEngine = null;
+  if (engine) {
+    screenshotOcrTermination = engine.ready.then(function () {
+      return engine.worker.terminate();
+    }).catch(function (err) {
+      if (!err.isOffline) {
+        console.error("Could not stop the OCR worker.", err);
+      }
+    });
+  }
+  return screenshotOcrTermination;
+}
+
+function stopOcrWhenIdle() {
+  clearTimeout(ocrIdleTimer);
+  ocrIdleTimer = setTimeout(function () {
+    stopOcrEngine();
+    stopImageWorker();
+  }, OCR_IDLE_MS);
+}
+
+// a recognition can't be interrupted, so cancelling one closes the worker.
+// a new screenshot replacing the old one keeps it: the old result is just ignored.
+function cancelScreenshotOcr(options) {
   const run = activeScreenshotOcrRun;
   activeScreenshotOcrRun = null;
   if (!run) {
     return screenshotOcrTermination;
   }
-  run.cancelled = true;
-  return terminateScreenshotOcrWorker(run);
+  run.isCancelled = true;
+  run.cancel(SCAN_CANCELLED);
+  if (options && options.isReplacing) {
+    return Promise.resolve();
+  }
+  const stopping = stopOcrEngine();
+  stopOcrWhenIdle();
+  return stopping;
 }
 
+function createOcrRun() {
+  const run = { worker: null, isCancelled: false, cancel: null, passCount: 0, confidenceTotal: 0, confidenceCount: 0 };
+  const cancelled = new Promise(function (resolve, reject) { run.cancel = reject; });
+  cancelled.catch(function () {});
+  // wait for something, but stop waiting the moment the scan is cancelled
+  run.step = function (promise) { return Promise.race([promise, cancelled]); };
+  run.confidence = function () {
+    return run.confidenceCount > 0 ? run.confidenceTotal / run.confidenceCount : 100;
+  };
+  return run;
+}
+
+// word positions, converted from the zoomed image back to the screenshot
+function collectPageLines(data, rect, zoom) {
+  const toPage = function (box) {
+    return {
+      x0: rect.x + (box.x0 - OCR_PAD) / zoom,
+      y0: rect.y + (box.y0 - OCR_PAD) / zoom,
+      x1: rect.x + (box.x1 - OCR_PAD) / zoom,
+      y1: rect.y + (box.y1 - OCR_PAD) / zoom
+    };
+  };
+  return collectOcrLines(data).map(function (line) {
+    return (line.words || []).filter(function (word) {
+      return word && word.text && word.bbox;
+    }).map(function (word) {
+      return Object.assign(toPage(word.bbox), { text: String(word.text) });
+    });
+  }).filter(function (words) { return words.length > 0; });
+}
+
+// labels are matched against a word and the one after it
+const CLOSE_UP_LABELS = {
+  vin: /^\W*v[i1l|]n\b/i,
+  phone: /^\W*(?:phone|ph|mobile|cell(?:ular)?|tel(?:ephone)?)\b/i,
+  customerNumber: /^\W*(?:customer|cust|client|account|acct)\W*(?:#|no\b|num|id\b)/i,
+  name: /^\W*(?:(?:customer|cust|client)\W+name\b|name\b|(?:customer|client)\s*:)/i
+};
+
+// guess whether a word is a garbled version of the field
+function looksLikeFieldValue(field, text) {
+  const letters = text.replace(/[^A-Za-z]/g, "").length;
+  const digits = text.replace(/[^0-9]/g, "").length;
+  if (field === "vin") {
+    return letters + digits >= 14 && letters + digits <= 20 && digits >= 4 && letters >= 2;
+  }
+  return field === "phone" && digits >= 8 && digits <= 11 && letters <= 2 && !/^\W*\d+\W*$/.test(text);
+}
+
+// where to take a closer look for a field: around a garbled value, or beside and below its label
+function findCloseUps(pageLines, field, page, letterHeight) {
+  const values = [];
+  const labels = [];
+  pageLines.forEach(function (words) {
+    words.forEach(function (word, index) {
+      const next = words[index + 1];
+      const height = Math.max(8, word.y1 - word.y0);
+      if (looksLikeFieldValue(field, word.text)) {
+        values.push({ x0: word.x0 - height, y0: word.y0 - height * 0.5, x1: word.x1 + height, y1: word.y1 + height * 0.5, height: height });
+      } else if (CLOSE_UP_LABELS[field].test(word.text + (next ? " " + next.text : ""))) {
+        labels.push({ x0: word.x0 - height, y0: word.y0 - height * 0.6, x1: word.x0 + height * 22, y1: word.y1 + height * 2.2, height: height });
+      }
+    });
+  });
+  return values.concat(labels).slice(0, 2).map(function (box) {
+    const x = Math.max(0, box.x0);
+    const y = Math.max(0, box.y0);
+    return {
+      rect: { x: x, y: y, width: Math.min(page.width, box.x1) - x, height: Math.min(page.height, box.y1) - y },
+      zoom: Math.min(4, Math.max(1.2, letterHeight / box.height))
+    };
+  }).filter(function (closeUp) {
+    return closeUp.rect.width >= 8 && closeUp.rect.height >= 8;
+  });
+}
+
+const DICTIONARY_OFF = { load_system_dawg: "0", load_freq_dawg: "0" };
+
+function getOcrParams(mode, isRecovery) {
+  const params = {
+    tessedit_pageseg_mode: mode,
+    preserve_interword_spaces: "1",
+    user_defined_dpi: "300",
+    tessedit_char_whitelist: isRecovery ? OCR_VIN_ID_WHITELIST : OCR_CHAR_WHITELIST
+  };
+  return isRecovery ? Object.assign(params, DICTIONARY_OFF) : params;
+}
+
+// read a screenshot with as few passes as it takes, and return what each pass found
+async function scanScreenshotPage(run, engine, page) {
+  const extractOptions = { advisorNames: getAdvisorNames() };
+  const passes = [];
+  const pageLines = [];
+  const triedCloseUps = new Set();
+  // pieces of the first read, until they are joined into one pass
+  let firstReads = [];
+
+  // read one rectangle of the screenshot. images are only made when they're about to be read.
+  const readPart = async function (variant, rect, zoom, mode, isRecovery) {
+    const image = await run.step(page.render(variant, rect, zoom));
+    // the dictionary switches only take effect while tesseract initializes, so setParameters alone ignores them
+    if (engine.isDictionaryOff !== Boolean(isRecovery) && typeof engine.worker.reinitialize === "function") {
+      engine.isDictionaryOff = Boolean(isRecovery);
+      await run.step(engine.worker.reinitialize("eng", 1, isRecovery ? DICTIONARY_OFF : {}));
+    }
+    await run.step(engine.worker.setParameters(getOcrParams(mode, isRecovery)));
+    const result = await run.step(engine.worker.recognize(image, {}, { text: true, blocks: true, hocr: false, tsv: false }));
+    run.passCount += 1;
+    return result && result.data || { text: "" };
+  };
+
+  const countConfidence = function (data) {
+    if (typeof data.confidence === "number" && isFinite(data.confidence)) {
+      run.confidenceTotal += data.confidence;
+      run.confidenceCount += 1;
+    }
+  };
+
+  const parse = function (label, text, options) {
+    const settings = options || {};
+    return {
+      label: label,
+      text: text,
+      isRecovery: Boolean(settings.isRecovery),
+      only: settings.only,
+      fields: extractFieldsFromText(text, Object.assign({ preferredNameText: settings.preferredNameText || "" }, extractOptions))
+    };
+  };
+
+  const mergeSoFar = function () { return mergeExtractedFields(firstReads.concat(passes)); };
+  const missingFields = function () {
+    const status = assessOcrExtraction(mergeSoFar());
+    const isFound = { vin: status.hasValidVin, customerNumber: status.hasCustNum, name: status.hasName, phone: status.hasPhone };
+    return Object.keys(isFound).filter(function (field) { return !isFound[field]; });
+  };
+  const needsMore = function () {
+    return missingFields().length > 0 || run.confidence() < OCR_CONFIDENT;
+  };
+  const canZoomInOn = function (field) {
+    return findCloseUps(pageLines, field, page, 1).length > 0;
+  };
+
+  // read the whole screenshot again some other way
+  const runWholePass = async function (label, variant, mode, options) {
+    const texts = [];
+    for (let i = 0; i < page.wholeParts.length; i++) {
+      const rect = page.wholeParts[i];
+      const data = await readPart(variant, rect, page.wholeZoom, mode, options && options.isRecovery);
+      countConfidence(data);
+      if (variant === "clean") {
+        pageLines.push.apply(pageLines, collectPageLines(data, rect, fitOcrZoom(rect, page.wholeZoom)));
+      }
+      texts.push(extractStructuredTextFromOcrData(data));
+    }
+    passes.push(parse(label, texts.join("\n"), options));
+  };
+
+  // zoom in on each missing field. two sizes are tried, since each one makes different mistakes.
+  const runCloseUps = async function () {
+    const variants = Object.keys(CLOSE_UP_LETTER_HEIGHTS);
+    for (let v = 0; v < variants.length; v++) {
+      const missing = missingFields();
+      for (let f = 0; f < missing.length; f++) {
+        const closeUps = findCloseUps(pageLines, missing[f], page, CLOSE_UP_LETTER_HEIGHTS[variants[v]]);
+        for (let c = 0; c < closeUps.length && missingFields().indexOf(missing[f]) !== -1; c++) {
+          const rect = closeUps[c].rect;
+          const key = [variants[v], missing[f], Math.round(rect.x / 8), Math.round(rect.y / 8)].join();
+          if (triedCloseUps.has(key)) {
+            continue;
+          }
+          triedCloseUps.add(key);
+          const data = await readPart(variants[v], rect, closeUps[c].zoom, "6");
+          passes.push(parse("close-up, " + missing[f], extractStructuredTextFromOcrData(data), { only: [missing[f]] }));
+        }
+      }
+    }
+  };
+
+  // first read: top to bottom, stopping as soon as every field has been found.
+  // banner columns are pieces of one line, so those are always read together.
+  for (let i = 0; i < page.parts.length; i++) {
+    const data = await readPart("clean", page.parts[i], page.zoom, "6");
+    countConfidence(data);
+    pageLines.push.apply(pageLines, collectPageLines(data, page.parts[i], fitOcrZoom(page.parts[i], page.zoom)));
+    firstReads.push(parse("clean, mode 6", extractStructuredTextFromOcrData(data)));
+    if (!page.isSplitByColumn) {
+      if (missingFields().every(canZoomInOn)) {
+        await runCloseUps();
+      }
+      if (!needsMore()) {
+        break;
+      }
+    }
+  }
+  const pieces = firstReads;
+  firstReads = [];
+  if (pieces.length === 1) {
+    passes.unshift(pieces[0]);
+  } else {
+    passes.unshift(parse("clean, mode 6", pieces.map(function (piece) { return piece.text; }).join("\n"), {
+      preferredNameText: page.isSplitByColumn ? pieces[pieces.length - 1].text : ""
+    }));
+    // a value found in one piece still counts if joining the pieces hid it
+    missingFields().forEach(function (field) {
+      pieces.forEach(function (piece) { passes.push(Object.assign({}, piece, { label: "", only: [field] })); });
+    });
+  }
+  await runCloseUps();
+
+  // splitting into columns can cut a field in half, so scan the whole image if anything is missing
+  if (page.isSplitByColumn && missingFields().length > 0) {
+    await runWholePass("clean, full image", "clean", "6");
+  }
+  if (needsMore()) {
+    await runWholePass("clean, mode 11", "clean", "11");
+    await runCloseUps();
+  }
+
+  // some passes only help when a field is there but unreadable, not when the screenshot doesn't include it
+  const hasUnreadableField = function () {
+    return run.confidence() < OCR_CONFIDENT || missingFields().some(function (field) {
+      return mergeSoFar()[field] !== "" || canZoomInOn(field);
+    });
+  };
+  // uneven lighting, colored badges, or low-confidence reads. small snips are quick to try again; full pages aren't.
+  const isQuick = page.wholeParts.length === 1;
+  if (needsMore() && (isQuick || hasUnreadableField())) {
+    await runWholePass("sharpened", "sharpened", "6");
+  }
+  if (needsMore() && (isQuick || hasUnreadableField())) {
+    await runWholePass("binarized, mode 6", "binarized", "6");
+  }
+  if (needsMore() && hasUnreadableField()) {
+    await runWholePass("binarized, mode 11", "binarized", "11");
+  }
+  const missing = missingFields();
+  if ((missing.indexOf("vin") !== -1 || missing.indexOf("customerNumber") !== -1) && hasUnreadableField()) {
+    await runWholePass("vin and id recovery", "binarized", "11", { isRecovery: true });
+  }
+  return passes;
+}
+
+// run tesseract ocr on my screenshot to auto-fill the form
 async function runScreenshotOcr() {
-  if (!appState.screenshotDataUrl) {
+  const blob = appState.screenshotBlob;
+  if (!blob) {
     showToast("paste a screenshot first before running ocr.");
     return;
   }
 
-  const screenshotDataUrl = appState.screenshotDataUrl;
-  const statusText = document.getElementById("ocr-status-text");
-  const ocrBtn = document.getElementById("run-ocr-btn");
-  const previousTermination = cancelScreenshotOcr();
-  const run = {
-    worker: null,
-    workerCreationPromise: null,
-    terminationPromise: null,
-    cancelled: false
-  };
+  const statusText = byId("ocr-status-text");
+  const ocrBtn = byId("run-ocr-btn");
+  cancelScreenshotOcr({ isReplacing: true });
+  const run = createOcrRun();
   activeScreenshotOcrRun = run;
-
-  if (!window.Tesseract) {
-    if (statusText) {
-      statusText.textContent = "ocr is not available offline. paste copied text with ctrl+v or type the fields directly.";
-    }
-    activeScreenshotOcrRun = null;
-    return;
-  }
-
   if (ocrBtn) {
     ocrBtn.disabled = true;
   }
@@ -3237,179 +3938,56 @@ async function runScreenshotOcr() {
     statusText.textContent = "scanning screenshot with ocr... please wait a moment.";
   }
 
+  let opening = null;
   try {
-    await previousTermination;
-    if (activeScreenshotOcrRun !== run) return;
-
-    const prep = await preprocessImageForOcr(screenshotDataUrl);
-    if (activeScreenshotOcrRun !== run) return;
-
-    const usedColumns = Boolean(prep.columnDataUrls && prep.columnDataUrls.length >= 2);
-    const ocrImages = usedColumns ? prep.columnDataUrls : [prep.fullDataUrl];
-    if (typeof window.Tesseract.createWorker === "function") {
-      run.workerCreationPromise = window.Tesseract.createWorker("eng");
-      run.worker = await run.workerCreationPromise;
-      if (activeScreenshotOcrRun !== run) return;
-    }
-
-    // every pass is parsed on its own and merged field by field at the end
-    const extractOptions = { advisorNames: getAdvisorNames() };
-    const passes = [];
-    let confidenceSum = 0;
-    let confidenceCount = 0;
-    let passesRun = 0;
-
-    // returns the recognized text, or null if this scan was cancelled
-    const recognizeText = async function (imageUrl, params) {
-      if (run.worker && typeof run.worker.setParameters === "function") {
-        await run.worker.setParameters(params);
-        if (activeScreenshotOcrRun !== run) return null;
-      }
-      let result;
-      if (run.worker) {
-        result = await run.worker.recognize(imageUrl);
-      } else {
-        result = await window.Tesseract.recognize(imageUrl, "eng");
-      }
-      if (activeScreenshotOcrRun !== run) return null;
-      passesRun += 1;
-      if (!result || !result.data) {
-        return "";
-      }
-      if (typeof result.data.confidence === "number" && isFinite(result.data.confidence)) {
-        confidenceSum += result.data.confidence;
-        confidenceCount += 1;
-      }
-      return extractStructuredTextFromOcrData(result.data);
-    };
-
-    const addPass = function (label, text, options) {
-      const settings = options || {};
-      passes.push({
-        label: label,
-        text: text,
-        isRecovery: Boolean(settings.isRecovery),
-        fields: extractFieldsFromText(text, Object.assign({ preferredNameText: settings.preferredNameText || "" }, extractOptions))
-      });
-    };
-
-    const runPass = async function (label, imageUrl, params, options) {
-      const text = await recognizeText(imageUrl, params);
-      if (text === null) return false;
-      addPass(label, text, options);
-      return true;
-    };
-
-    const missingFields = function () {
-      const status = assessOcrExtraction(mergeExtractedFields(passes));
-      return {
-        vin: !status.hasValidVin,
-        customerNumber: !status.hasCustNum,
-        any: !status.hasValidVin || !status.hasCustNum || !status.hasName || !status.hasPhone
-      };
-    };
-
-    const baseParams = function (psm) {
-      return {
-        tessedit_pageseg_mode: psm,
-        preserve_interword_spaces: "1",
-        user_defined_dpi: "300",
-        tessedit_char_whitelist: OCR_CHAR_WHITELIST
-      };
-    };
-
-    const canSetParameters = Boolean(run.worker && typeof run.worker.setParameters === "function");
-    const pageModes = canSetParameters ? ["6", "11"] : ["6"];
-
-    // Pass 1: clean grayscale image (or split banner columns) with PSM 6 + PSM 11.
-    // columns are pieces of one screenshot, so their text is joined before parsing.
-    const textsByMode = pageModes.map(function () { return []; });
-    for (let i = 0; i < ocrImages.length; i++) {
-      for (let m = 0; m < pageModes.length; m++) {
-        const text = await recognizeText(ocrImages[i], baseParams(pageModes[m]));
-        if (text === null) return;
-        textsByMode[m].push(text);
-      }
-    }
-    for (let m = 0; m < pageModes.length; m++) {
-      const columnTexts = textsByMode[m];
-      addPass("clean, mode " + pageModes[m], columnTexts.join("\n"), {
-        preferredNameText: usedColumns ? columnTexts[columnTexts.length - 1] : ""
-      });
-    }
-
-    // splitting into columns can cut a field in half, so scan the whole image if anything is missing
-    if (usedColumns && missingFields().any) {
-      if (!await runPass("clean, full image", prep.fullDataUrl, baseParams("6"))) return;
-    }
-
-    const avgConfidence = confidenceCount > 0 ? (confidenceSum / confidenceCount) : 100;
-
-    // Pass 2: sharpened, then binarized, for uneven lighting, colored badges, or low-confidence reads
-    if (prep.sharpenedDataUrl && (missingFields().any || avgConfidence < 78)) {
-      if (!await runPass("sharpened", prep.sharpenedDataUrl, baseParams("6"))) return;
-    }
-    if (prep.binarizedDataUrl && (missingFields().any || avgConfidence < 78)) {
-      for (let m = 0; m < pageModes.length; m++) {
-        if (!await runPass("binarized, mode " + pageModes[m], prep.binarizedDataUrl, baseParams(pageModes[m]))) return;
-      }
-    }
-
-    // Pass 3: VIN/ID recovery pass restricted to uppercase alphanumerics and delimiters
-    const missing = missingFields();
-    if (canSetParameters && (missing.vin || missing.customerNumber)) {
-      // the dictionary switches only take effect while tesseract initializes, so setParameters alone ignores them
-      const dictionaryOff = { load_system_dawg: "0", load_freq_dawg: "0" };
-      if (typeof run.worker.reinitialize === "function") {
-        try {
-          await run.worker.reinitialize("eng", 1, dictionaryOff);
-        } catch (err) {
-          console.error("Could not turn the OCR dictionary off.", err);
-        }
-        if (activeScreenshotOcrRun !== run) return;
-      }
-      const okRecovery = await runPass("vin and id recovery", prep.binarizedDataUrl || prep.fullDataUrl, Object.assign({
-        tessedit_pageseg_mode: "11",
-        preserve_interword_spaces: "1",
-        user_defined_dpi: "300",
-        tessedit_char_whitelist: OCR_VIN_ID_WHITELIST
-      }, dictionaryOff), { isRecovery: true });
-      if (!okRecovery) return;
-    }
+    // open the screenshot while the ocr worker is starting
+    opening = preprocessImageForOcr(blob);
+    opening.catch(function () {});
+    const engine = await run.step(startOcrEngine());
+    run.worker = engine.worker;
+    const page = await run.step(opening);
+    const passes = await scanScreenshotPage(run, engine, page);
 
     applyExtractedFields(mergeExtractedFields(passes), { clearPrevious: true });
-    const rawText = passes.map(function (pass) {
+    const rawText = passes.filter(function (pass) { return pass.label !== ""; }).map(function (pass) {
       return "[" + pass.label + "]\n" + pass.text;
     }).join("\n\n");
     setRawOcrText(rawText);
     if (statusText) {
       statusText.setAttribute("data-last-ocr", rawText.slice(0, 600));
-      statusText.setAttribute("data-ocr-passes", String(passesRun));
-      statusText.setAttribute("data-ocr-deskew", String(prep.deskewAngleDeg || 0));
+      statusText.setAttribute("data-ocr-passes", String(run.passCount));
+      statusText.setAttribute("data-ocr-deskew", String(page.deskewAngleDeg || 0));
       statusText.textContent = "ocr done \u2014 check fields.";
     }
   } catch (err) {
-    if (activeScreenshotOcrRun === run && statusText) {
-      statusText.textContent = "ocr scan encountered an error. you can still copy the screenshot with your email.";
-    }
-    if (activeScreenshotOcrRun === run) {
+    if (err !== SCAN_CANCELLED && !run.isCancelled) {
       console.error("OCR scan failed.", err);
+      // whatever went wrong, the next scan starts with a fresh worker
+      stopOcrEngine();
+      if (statusText) {
+        statusText.textContent = err && err.isOffline
+          ? "ocr is not available offline. paste copied text with ctrl+v or type the fields directly."
+          : "ocr scan encountered an error. you can still copy the screenshot with your email.";
+      }
     }
   } finally {
-    await terminateScreenshotOcrWorker(run);
+    if (opening) {
+      opening.then(function (page) { page.close(); }, function () {});
+    }
     if (activeScreenshotOcrRun === run) {
       activeScreenshotOcrRun = null;
-    }
-    if (activeScreenshotOcrRun === null && !run.cancelled && ocrBtn) {
-      ocrBtn.disabled = false;
+      stopOcrWhenIdle();
+      if (ocrBtn) {
+        ocrBtn.disabled = false;
+      }
     }
   }
 }
 
 // show or hide the raw ocr text so misreads are easy to check
 function setRawOcrOpen(isOpen) {
-  const toggle = document.getElementById("raw-ocr-toggle");
-  const panel = document.getElementById("raw-ocr-panel");
+  const toggle = byId("raw-ocr-toggle");
+  const panel = byId("raw-ocr-panel");
   if (toggle && panel) {
     toggle.setAttribute("aria-expanded", String(isOpen));
     panel.classList.toggle("hidden", !isOpen);
@@ -3417,8 +3995,8 @@ function setRawOcrOpen(isOpen) {
 }
 
 function setRawOcrText(text) {
-  const output = document.getElementById("raw-ocr-text");
-  const toggle = document.getElementById("raw-ocr-toggle");
+  const output = byId("raw-ocr-text");
+  const toggle = byId("raw-ocr-toggle");
   if (output) {
     output.value = text;
   }
@@ -3439,9 +4017,47 @@ function escapeHtml(rawStr) {
     .replace(/"/g, "&quot;");
 }
 
+function readAsDataUrl(blob) {
+  return new Promise(function (resolve, reject) {
+    const reader = new FileReader();
+    reader.onload = function () { resolve(reader.result); };
+    reader.onerror = function () { reject(reader.error); };
+    reader.readAsDataURL(blob);
+  });
+}
+
+// shrink the screenshot to the size it's shown at in the email. only done when i copy, since most are never emailed.
+async function buildEmailScreenshot(blob) {
+  try {
+    const bitmap = await createImageBitmap(blob);
+    const canvas = document.createElement("canvas");
+    try {
+      if (bitmap.width <= EMAIL_IMAGE_WIDTH) {
+        return await readAsDataUrl(blob);
+      }
+      canvas.width = EMAIL_IMAGE_WIDTH;
+      canvas.height = Math.max(1, Math.round(bitmap.height * EMAIL_IMAGE_WIDTH / bitmap.width));
+      const ctx = canvas.getContext("2d");
+      ctx.imageSmoothingQuality = "high";
+      ctx.fillStyle = "#ffffff";
+      ctx.fillRect(0, 0, canvas.width, canvas.height);
+      ctx.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+      const shrunk = await new Promise(function (resolve) { canvas.toBlob(resolve, "image/png"); });
+      return await readAsDataUrl(shrunk);
+    } finally {
+      bitmap.close();
+      canvas.width = 0;
+    }
+  } catch (err) {
+    console.warn("Could not shrink the screenshot, so the original is copied.", err);
+    return readAsDataUrl(blob);
+  }
+}
+
 // copy both the email text and the screenshot together so i can ctrl+v once in outlook
 async function copyRichEmailWithScreenshot() {
-  const previewBody = document.getElementById("preview-body");
+  flushEmailPreview();
+  const previewBody = byId("preview-body");
   let plainText = "";
   if (previewBody) {
     plainText = previewBody.value;
@@ -3450,8 +4066,9 @@ async function copyRichEmailWithScreenshot() {
   const htmlParagraphs = escapeHtml(plainText).replace(/\n/g, "<br>");
   let fullHtml = "<div style=\"font-family: Calibri, Arial, sans-serif; font-size: 11pt;\">" + htmlParagraphs;
 
-  if (appState.screenshotDataUrl !== "") {
-    fullHtml = fullHtml + "<br><br><img src=\"" + appState.screenshotDataUrl + "\" alt=\"Tekion AWP Screenshot\" style=\"max-width: 720px; border: 1px solid #cccccc;\" />";
+  const screenshotDataUrl = appState.screenshotBlob ? await buildEmailScreenshot(appState.screenshotBlob) : "";
+  if (screenshotDataUrl !== "") {
+    fullHtml = fullHtml + "<br><br><img src=\"" + screenshotDataUrl + "\" alt=\"Tekion AWP Screenshot\" style=\"max-width: 720px; border: 1px solid #cccccc;\" />";
   }
   fullHtml = fullHtml + "</div>";
 
@@ -3476,33 +4093,19 @@ async function copyRichEmailWithScreenshot() {
 }
 
 // reset the screenshot box and action buttons
-function clearScreenshotPreview(statusMessage) {
-  const reader = activeScreenshotFileReader;
-  activeScreenshotFileReader = null;
-  if (reader) {
-    reader.onload = null;
-    reader.onerror = null;
-    reader.onabort = null;
-    if (reader.readyState === FileReader.LOADING) {
-      reader.abort();
-    }
-  }
-  cancelScreenshotOcr();
+function clearScreenshotPreview(statusMessage, options) {
+  cancelScreenshotOcr(options);
   setRawOcrText("");
-  appState.screenshotDataUrl = "";
-  const imgEl = document.getElementById("screenshot-img");
-  const previewWrap = document.getElementById("screenshot-preview-wrap");
-  const placeholder = document.getElementById("paste-placeholder");
-  const ocrBtn = document.getElementById("run-ocr-btn");
-  const clearBtn = document.getElementById("clear-screenshot-btn");
-  const fileInput = document.getElementById("file-upload-input");
-  const statusText = document.getElementById("ocr-status-text");
+  releaseScreenshot();
+  const previewWrap = byId("screenshot-preview-wrap");
+  const placeholder = byId("paste-placeholder");
+  const ocrBtn = byId("run-ocr-btn");
+  const clearBtn = byId("clear-screenshot-btn");
+  const fileInput = byId("file-upload-input");
+  const statusText = byId("ocr-status-text");
 
   if (fileInput) {
     fileInput.value = "";
-  }
-  if (imgEl) {
-    imgEl.src = "";
   }
   if (previewWrap) {
     previewWrap.classList.add("hidden");
@@ -3532,21 +4135,18 @@ function resetCallForm() {
   ];
 
   for (let i = 0; i < fieldIds.length; i++) {
-    const el = document.getElementById(fieldIds[i]);
+    const el = byId(fieldIds[i]);
     if (el) {
       el.value = "";
     }
   }
 
   appState.selectedServices = [];
-  const serviceButtons = document.querySelectorAll(".service-chip");
-  for (let i = 0; i < serviceButtons.length; i++) {
-    serviceButtons[i].classList.remove("active");
-  }
+  highlightSelectedServices();
 
   clearScreenshotPreview("waiting for paste (ctrl+v)...");
 
-  const vinHelper = document.getElementById("vin-helper-text");
+  const vinHelper = byId("vin-helper-text");
   if (vinHelper) {
     vinHelper.textContent = "paste full vin or 7 chars for awp";
   }
@@ -3559,22 +4159,23 @@ function resetCallForm() {
 // hook up all the buttons and inputs once the page loads
 function initializeDashboardEvents() {
   loadSavedSettings();
+  listenForChipClicks();
   if (appState.advisors.length > 0) {
-    selectAdvisorByIndex(0);
-  } else {
-    renderAdvisorPills();
+    appState.selectedAdvisorIndex = 0;
+    setValue(byId("advisor-name-input"), appState.advisors[0].name);
   }
+  renderAdvisorPills();
   renderSettingsAdvisorList();
   renderTemplateManagement();
   renderServiceManagement();
 
-  const sigInput = document.getElementById("signature-input");
+  const sigInput = byId("signature-input");
   if (sigInput) {
     sigInput.value = appState.signature;
   }
 
   // switching between price quote, status update, and callback
-  const modeButtons = document.querySelectorAll(".mode-btn");
+  const modeButtons = getModeButtons();
   for (let i = 0; i < modeButtons.length; i++) {
     modeButtons[i].addEventListener("click", function () {
       const nextMode = modeButtons[i].getAttribute("data-mode");
@@ -3590,42 +4191,43 @@ function initializeDashboardEvents() {
     });
   }
 
-  const serviceSearch = document.getElementById("service-search");
-  if (serviceSearch) serviceSearch.addEventListener("input", renderServiceChips);
+  const serviceSearch = byId("service-search");
+  if (serviceSearch) serviceSearch.addEventListener("input", filterServiceChips);
 
-  const rawOcrToggle = document.getElementById("raw-ocr-toggle");
+  const rawOcrToggle = byId("raw-ocr-toggle");
   if (rawOcrToggle) {
     rawOcrToggle.addEventListener("click", function () {
       setRawOcrOpen(rawOcrToggle.getAttribute("aria-expanded") !== "true");
     });
   }
-  const copyRawOcrBtn = document.getElementById("copy-raw-ocr-btn");
+  const copyRawOcrBtn = byId("copy-raw-ocr-btn");
   if (copyRawOcrBtn) {
     copyRawOcrBtn.addEventListener("click", async function () {
-      await navigator.clipboard.writeText(document.getElementById("raw-ocr-text").value);
+      await navigator.clipboard.writeText(byId("raw-ocr-text").value);
       showToast("copied raw ocr text.");
     });
   }
 
-  const quickAddAdvisorBtn = document.getElementById("quick-add-advisor-btn");
+  const quickAddAdvisorBtn = byId("quick-add-advisor-btn");
   if (quickAddAdvisorBtn) {
     quickAddAdvisorBtn.addEventListener("click", function () {
-      const nameEl = document.getElementById("advisor-name-input");
+      const nameEl = byId("advisor-name-input");
       if (nameEl) {
         addOrSelectAdvisorByName(nameEl.value);
       }
     });
   }
 
-  const saveTemplateBtn = document.getElementById("save-template-btn");
+  const saveTemplateBtn = byId("save-template-btn");
   if (saveTemplateBtn) saveTemplateBtn.addEventListener("click", function () {
+    flushEmailPreview();
     const active = getActiveTemplate();
     const template = {
       id: "",
       mode: appState.mode,
       name: "",
-      subject: makeReusableTemplateText(document.getElementById("preview-subject").value, true),
-      body: makeReusableTemplateText(document.getElementById("preview-body").value, false)
+      subject: makeReusableTemplateText(byId("preview-subject").value, true),
+      body: makeReusableTemplateText(byId("preview-body").value, false)
     };
     if (active) {
       template.id = active.id;
@@ -3634,19 +4236,19 @@ function initializeDashboardEvents() {
     }
     openTemplateEditor(template, { closeModalOnSave: true });
   });
-  const newTemplateBtn = document.getElementById("new-template-btn");
+  const newTemplateBtn = byId("new-template-btn");
   if (newTemplateBtn) newTemplateBtn.addEventListener("click", function () {
     openTemplateEditor({ id: "", mode: appState.mode, name: "", subject: "", body: "" });
   });
-  const templateListSearch = document.getElementById("settings-template-search");
+  const templateListSearch = byId("settings-template-search");
   if (templateListSearch) templateListSearch.addEventListener("input", renderSettingsTemplateList);
-  const serviceListSearch = document.getElementById("settings-service-search");
+  const serviceListSearch = byId("settings-service-search");
   if (serviceListSearch) serviceListSearch.addEventListener("input", renderSettingsServiceList);
 
   function persistTemplateFromEditor(forceNew) {
-    const name = document.getElementById("template-name-input").value.trim();
+    const name = byId("template-name-input").value.trim();
     if (!name) { showToast("enter a template name."); return; }
-    const modeSelect = document.getElementById("template-mode-input");
+    const modeSelect = byId("template-mode-input");
     let mode = appState.mode || "quote";
     if (modeSelect) {
       mode = modeSelect.value;
@@ -3656,8 +4258,8 @@ function initializeDashboardEvents() {
       id: "template-" + Date.now(),
       mode: mode,
       name: name,
-      subject: document.getElementById("template-subject-input").value,
-      body: document.getElementById("template-body-input").value
+      subject: byId("template-subject-input").value,
+      body: byId("template-body-input").value
     };
     if (useExistingId) {
       template.id = appState.editingTemplateId;
@@ -3672,9 +4274,9 @@ function initializeDashboardEvents() {
     appState.activeTemplateId = template.id;
     appState.previewEdited = false;
     saveSettingsToStorage();
-    document.getElementById("template-editor").classList.add("hidden");
+    byId("template-editor").classList.add("hidden");
     if (appState.closeModalAfterTemplateSave) {
-      const settingsModalEl = document.getElementById("settings-modal");
+      const settingsModalEl = byId("settings-modal");
       if (settingsModalEl) settingsModalEl.classList.add("hidden");
       appState.closeModalAfterTemplateSave = false;
     }
@@ -3683,27 +4285,27 @@ function initializeDashboardEvents() {
     showToast("saved template: " + name + ".");
   }
 
-  const saveTemplateEditorBtn = document.getElementById("save-template-editor-btn");
+  const saveTemplateEditorBtn = byId("save-template-editor-btn");
   if (saveTemplateEditorBtn) saveTemplateEditorBtn.addEventListener("click", function () {
     persistTemplateFromEditor(false);
   });
-  const saveAsNewTemplateBtn = document.getElementById("save-as-new-template-btn");
+  const saveAsNewTemplateBtn = byId("save-as-new-template-btn");
   if (saveAsNewTemplateBtn) saveAsNewTemplateBtn.addEventListener("click", function () {
     persistTemplateFromEditor(true);
   });
-  const cancelTemplateEditorBtn = document.getElementById("cancel-template-editor-btn");
+  const cancelTemplateEditorBtn = byId("cancel-template-editor-btn");
   if (cancelTemplateEditorBtn) cancelTemplateEditorBtn.addEventListener("click", function () {
-    document.getElementById("template-editor").classList.add("hidden");
+    byId("template-editor").classList.add("hidden");
     if (appState.closeModalAfterTemplateSave) {
-      const settingsModalEl = document.getElementById("settings-modal");
+      const settingsModalEl = byId("settings-modal");
       if (settingsModalEl) settingsModalEl.classList.add("hidden");
       appState.closeModalAfterTemplateSave = false;
     }
   });
-  const addServiceBtn = document.getElementById("add-service-btn");
+  const addServiceBtn = byId("add-service-btn");
   if (addServiceBtn) addServiceBtn.addEventListener("click", function () {
-    const nameInput = document.getElementById("new-service-name");
-    const categoryInput = document.getElementById("new-service-category");
+    const nameInput = byId("new-service-name");
+    const categoryInput = byId("new-service-category");
     const name = nameInput.value.trim();
     if (!name) { showToast("enter a service or problem."); return; }
     const category = categoryInput.value.trim() || "Other";
@@ -3716,9 +4318,9 @@ function initializeDashboardEvents() {
     renderTemplateManagement();
     showToast("added service or problem: " + name + ".");
   });
-  const addCategoryBtn = document.getElementById("add-category-btn");
+  const addCategoryBtn = byId("add-category-btn");
   if (addCategoryBtn) addCategoryBtn.addEventListener("click", function () {
-    const input = document.getElementById("new-category-name");
+    const input = byId("new-category-name");
     const category = input.value.trim();
     if (!category) { showToast("enter a category name."); return; }
     if (!appState.categories.some(function (item) { return item.toLowerCase() === category.toLowerCase(); })) appState.categories.push(category);
@@ -3739,39 +4341,33 @@ function initializeDashboardEvents() {
   ];
 
   for (let i = 0; i < liveFieldIds.length; i++) {
-    const inputEl = document.getElementById(liveFieldIds[i]);
+    const inputEl = byId(liveFieldIds[i]);
     if (inputEl) {
       inputEl.addEventListener("input", function () {
         appState.previewEdited = false;
         if (liveFieldIds[i] === "customer-vin") {
           const last7 = extractLast7Vin(inputEl.value);
-          const helper = document.getElementById("vin-helper-text");
-          if (helper) {
-            if (last7.length > 0) {
-              helper.textContent = "awp last 7 digits: " + last7;
-            } else {
-              helper.textContent = "paste full vin or 7 chars for awp";
-            }
-          }
+          const helper = byId("vin-helper-text");
+          setText(helper, last7.length > 0 ? "awp last 7 digits: " + last7 : "paste full vin or 7 chars for awp");
         }
-        updateEmailPreview();
+        scheduleEmailPreview();
       });
     }
   }
 
   ["preview-subject", "preview-body"].forEach(function (id) {
-    const input = document.getElementById(id);
+    const input = byId(id);
     if (input) input.addEventListener("input", function () { appState.previewEdited = true; });
   });
 
   // auto-split variable-length customer # when pasted or typed onto the customer name box
-  const customerNameInput = document.getElementById("customer-name");
+  const customerNameInput = byId("customer-name");
   if (customerNameInput) {
     const splitNameField = function () {
       const parsed = splitNameAndCustomerNumber(customerNameInput.value, { isLabeled: true });
       if (parsed.customerNumber !== "") {
         customerNameInput.value = parsed.name;
-        const custNumEl = document.getElementById("customer-number");
+        const custNumEl = byId("customer-number");
         if (custNumEl) {
           custNumEl.value = parsed.customerNumber;
         }
@@ -3786,7 +4382,7 @@ function initializeDashboardEvents() {
   }
 
   // clean brackets, spaces, or # pasted directly into the customer # box
-  const customerNumberInput = document.getElementById("customer-number");
+  const customerNumberInput = byId("customer-number");
   if (customerNumberInput) {
     const normalizeCustomerNumberField = function () {
       const cleaned = cleanCustomerNumberToken(customerNumberInput.value);
@@ -3802,7 +4398,7 @@ function initializeDashboardEvents() {
   }
 
   // auto-format raw or bracketed phone numbers typed or pasted into phone box
-  const customerPhoneInput = document.getElementById("customer-phone");
+  const customerPhoneInput = byId("customer-phone");
   if (customerPhoneInput) {
     const normalizePhoneField = function () {
       const formatted = formatPhoneNumber(customerPhoneInput.value);
@@ -3818,13 +4414,13 @@ function initializeDashboardEvents() {
   }
 
   // clean up hyphens/spaces/ocr lookalikes pasted into the vin box
-  const customerVinInput = document.getElementById("customer-vin");
+  const customerVinInput = byId("customer-vin");
   if (customerVinInput) {
     const normalizeVinField = function () {
       const cleaned = normalizeVinCandidate(customerVinInput.value, true);
       if (cleaned !== "") {
         customerVinInput.value = cleaned;
-        const helper = document.getElementById("vin-helper-text");
+        const helper = byId("vin-helper-text");
         if (helper) {
           helper.textContent = "awp last 7 digits: " + extractLast7Vin(cleaned);
         }
@@ -3838,10 +4434,10 @@ function initializeDashboardEvents() {
   }
 
   // button to copy just the last 7 of the vin for awp
-  const copyLast7Btn = document.getElementById("copy-last7-btn");
+  const copyLast7Btn = byId("copy-last7-btn");
   if (copyLast7Btn) {
     copyLast7Btn.addEventListener("click", async function () {
-      const vinEl = document.getElementById("customer-vin");
+      const vinEl = byId("customer-vin");
       if (!vinEl || vinEl.value.trim() === "") {
         showToast("enter a vin first to copy last 7 digits.");
         return;
@@ -3888,7 +4484,7 @@ function initializeDashboardEvents() {
   });
 
   // manual image upload if i pick a file instead of pasting
-  const fileUploadInput = document.getElementById("file-upload-input");
+  const fileUploadInput = byId("file-upload-input");
   if (fileUploadInput) {
     fileUploadInput.addEventListener("change", function (event) {
       if (event.target.files && event.target.files[0]) {
@@ -3898,14 +4494,14 @@ function initializeDashboardEvents() {
   }
 
   // ocr scan and remove screenshot buttons
-  const runOcrBtn = document.getElementById("run-ocr-btn");
+  const runOcrBtn = byId("run-ocr-btn");
   if (runOcrBtn) {
     runOcrBtn.addEventListener("click", function () {
       runScreenshotOcr();
     });
   }
 
-  const clearScreenshotBtn = document.getElementById("clear-screenshot-btn");
+  const clearScreenshotBtn = byId("clear-screenshot-btn");
   if (clearScreenshotBtn) {
     clearScreenshotBtn.addEventListener("click", function () {
       clearScreenshotPreview("screenshot removed.");
@@ -3913,10 +4509,11 @@ function initializeDashboardEvents() {
   }
 
   // buttons for copying subject line, body, and opening mailto
-  const copySubjectBtn = document.getElementById("copy-subject-btn");
+  const copySubjectBtn = byId("copy-subject-btn");
   if (copySubjectBtn) {
     copySubjectBtn.addEventListener("click", async function () {
-      const subjEl = document.getElementById("preview-subject");
+      flushEmailPreview();
+      const subjEl = byId("preview-subject");
       if (subjEl) {
         await navigator.clipboard.writeText(subjEl.value);
         showToast("copied subject line to clipboard!");
@@ -3924,17 +4521,18 @@ function initializeDashboardEvents() {
     });
   }
 
-  const copyRichBtn = document.getElementById("copy-rich-email-btn");
+  const copyRichBtn = byId("copy-rich-email-btn");
   if (copyRichBtn) {
     copyRichBtn.addEventListener("click", function () {
       copyRichEmailWithScreenshot();
     });
   }
 
-  const copyPlainBtn = document.getElementById("copy-plain-body-btn");
+  const copyPlainBtn = byId("copy-plain-body-btn");
   if (copyPlainBtn) {
     copyPlainBtn.addEventListener("click", async function () {
-      const bodyEl = document.getElementById("preview-body");
+      flushEmailPreview();
+      const bodyEl = byId("preview-body");
       if (bodyEl) {
         await navigator.clipboard.writeText(bodyEl.value);
         showToast("copied plain email body to clipboard.");
@@ -3942,11 +4540,12 @@ function initializeDashboardEvents() {
     });
   }
 
-  const openMailtoBtn = document.getElementById("open-mailto-btn");
+  const openMailtoBtn = byId("open-mailto-btn");
   if (openMailtoBtn) {
     openMailtoBtn.addEventListener("click", function () {
-      const subjEl = document.getElementById("preview-subject");
-      const bodyEl = document.getElementById("preview-body");
+      flushEmailPreview();
+      const subjEl = byId("preview-subject");
+      const bodyEl = byId("preview-body");
 
       let subject = "";
       if (subjEl) {
@@ -3964,7 +4563,7 @@ function initializeDashboardEvents() {
   }
 
   // toggle between dark mode and light mode
-  const themeToggleBtn = document.getElementById("theme-toggle-btn");
+  const themeToggleBtn = byId("theme-toggle-btn");
   if (themeToggleBtn) {
     themeToggleBtn.addEventListener("click", function () {
       const isLight = document.body.classList.contains("light-theme");
@@ -3983,14 +4582,12 @@ function initializeDashboardEvents() {
   }
 
   // open and close the advisor settings popup
-  const manageAdvisorsBtn = document.getElementById("manage-advisors-btn");
-  const closeSettingsBtn = document.getElementById("close-settings-btn");
-  const settingsModal = document.getElementById("settings-modal");
+  const manageAdvisorsBtn = byId("manage-advisors-btn");
+  const closeSettingsBtn = byId("close-settings-btn");
+  const settingsModal = byId("settings-modal");
 
-  if (manageAdvisorsBtn && settingsModal) {
-    manageAdvisorsBtn.addEventListener("click", function () {
-      settingsModal.classList.remove("hidden");
-    });
+  if (manageAdvisorsBtn) {
+    manageAdvisorsBtn.addEventListener("click", openSettingsModal);
   }
 
   if (closeSettingsBtn && settingsModal) {
@@ -4006,10 +4603,10 @@ function initializeDashboardEvents() {
   }
 
   // add a new advisor to my saved list
-  const addAdvisorBtn = document.getElementById("add-advisor-btn");
+  const addAdvisorBtn = byId("add-advisor-btn");
   if (addAdvisorBtn) {
     addAdvisorBtn.addEventListener("click", function () {
-      const nameEl = document.getElementById("new-advisor-name");
+      const nameEl = byId("new-advisor-name");
       if (!nameEl) {
         return;
       }
@@ -4020,7 +4617,7 @@ function initializeDashboardEvents() {
   }
 
   // export portable advisors.json backup file
-  const exportConfigBtn = document.getElementById("export-config-btn");
+  const exportConfigBtn = byId("export-config-btn");
   if (exportConfigBtn) {
     exportConfigBtn.addEventListener("click", function () {
       const payload = JSON.stringify(buildConfigPayload(), null, 2);
@@ -4038,7 +4635,7 @@ function initializeDashboardEvents() {
   }
 
   // save portable advisors-config.js directly to usb for direct file:// index.html fallback
-  const exportJsConfigBtn = document.getElementById("export-js-config-btn");
+  const exportJsConfigBtn = byId("export-js-config-btn");
   if (exportJsConfigBtn) {
     exportJsConfigBtn.addEventListener("click", async function () {
       const jsContent = "// portable usb config loaded directly when double-clicking index.html over file://\r\n" +
@@ -4076,7 +4673,7 @@ function initializeDashboardEvents() {
   }
 
   // import portable advisors.json backup file
-  const importConfigInput = document.getElementById("import-config-input");
+  const importConfigInput = byId("import-config-input");
   if (importConfigInput) {
     importConfigInput.addEventListener("change", function (event) {
       if (!event.target.files || !event.target.files[0]) {
@@ -4109,7 +4706,7 @@ function initializeDashboardEvents() {
   }
 
   // reset button and alt+r shortcut for when a new call comes in
-  const resetBtn = document.getElementById("reset-form-btn");
+  const resetBtn = byId("reset-form-btn");
   if (resetBtn) {
     resetBtn.addEventListener("click", function () {
       resetCallForm();
@@ -4120,6 +4717,13 @@ function initializeDashboardEvents() {
     if (event.altKey && (event.key === "r" || event.key === "R")) {
       event.preventDefault();
       resetCallForm();
+    }
+  });
+
+  // don't lose an edit that is still waiting to be written when the window closes
+  window.addEventListener("pagehide", function () {
+    if (usbSyncTimer !== 0) {
+      postConfigToUsbServer(true);
     }
   });
 

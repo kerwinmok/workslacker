@@ -4,10 +4,13 @@ set "APP_URL_FILE=file:///%WORKSLACKER_ROOT:\=/%index.html"
 set "WORKSLACKER_SELF=%~f0"
 cd /d "%TEMP%"
 
-powershell.exe -NoProfile -ExecutionPolicy Bypass -Command "exit 0" >nul 2>&1
-if errorlevel 1 goto fallback
+rem check for powershell without starting it, since every start costs time
+set "WORKSLACKER_PS=%SystemRoot%\System32\WindowsPowerShell\v1.0\powershell.exe"
+if not exist "%WORKSLACKER_PS%" goto fallback
 
-start "" powershell.exe -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -Command "$raw = [System.IO.File]::ReadAllText($env:WORKSLACKER_SELF); $marker = [char]58 + 'POWERSHELL_CODE'; $pos = $raw.IndexOf($marker); if ($pos -ge 0) { $psCode = $raw.Substring($pos + $marker.Length); & ([scriptblock]::Create($psCode)) }"
+rem if the server script can't run at all, the app still opens straight from its file
+start "" "%WORKSLACKER_PS%" -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -Command "try { $raw = [System.IO.File]::ReadAllText($env:WORKSLACKER_SELF); $marker = [char]58 + 'POWERSHELL_CODE'; $psCode = $raw.Substring($raw.IndexOf($marker) + $marker.Length); & ([scriptblock]::Create($psCode)) } catch { Start-Process ($env:WORKSLACKER_ROOT + 'index.html') }"
+if errorlevel 1 goto fallback
 exit /b 0
 
 :fallback
@@ -52,32 +55,32 @@ if ([string]::IsNullOrWhiteSpace($usbRoot)) {
   $usbRoot = (Get-Location).Path
 }
 $usbRoot = $usbRoot.TrimEnd("\", "/")
-Set-Location $env:TEMP
 
+$rootFolder = [System.IO.Path]::GetFullPath($usbRoot + [System.IO.Path]::DirectorySeparatorChar)
+$firstPort = 8765
+$lastPort = 8785
+$portFile = [System.IO.Path]::Combine([System.IO.Path]::GetTempPath(), "workslacker-server.port")
 $utf8NoBom = New-Object System.Text.UTF8Encoding($false)
 
+# the usual install folders are quick to check. searching the whole PATH is slow, so it only happens if they come up empty.
 function Find-AppBrowser {
-  $candidates = @(
-    "chrome.exe",
-    (Join-Path $env:ProgramFiles "Google\Chrome\Application\chrome.exe"),
-    (Join-Path ${env:ProgramFiles(x86)} "Google\Chrome\Application\chrome.exe"),
-    (Join-Path $env:LOCALAPPDATA "Google\Chrome\Application\chrome.exe"),
-    "msedge.exe",
-    (Join-Path ${env:ProgramFiles(x86)} "Microsoft\Edge\Application\msedge.exe"),
-    (Join-Path $env:ProgramFiles "Microsoft\Edge\Application\msedge.exe"),
-    (Join-Path $env:LOCALAPPDATA "Microsoft\Edge\Application\msedge.exe")
+  $installRoots = @($env:ProgramFiles, ${env:ProgramFiles(x86)}, $env:LOCALAPPDATA)
+  $browsers = @(
+    @("Google\Chrome\Application\chrome.exe", "chrome.exe"),
+    @("Microsoft\Edge\Application\msedge.exe", "msedge.exe")
   )
-
-  foreach ($item in $candidates) {
-    if ([string]::IsNullOrWhiteSpace($item)) {
-      continue
+  foreach ($browser in $browsers) {
+    foreach ($installRoot in $installRoots) {
+      if (-not [string]::IsNullOrWhiteSpace($installRoot)) {
+        $path = [System.IO.Path]::Combine($installRoot, $browser[0])
+        if ([System.IO.File]::Exists($path)) {
+          return $path
+        }
+      }
     }
-    $cmd = Get-Command $item -ErrorAction SilentlyContinue
+    $cmd = Get-Command $browser[1] -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
     if ($cmd) {
-      return $cmd.Source
-    }
-    if (Test-Path -LiteralPath $item -PathType Leaf) {
-      return $item
+      return $cmd.Path
     }
   }
   return ""
@@ -97,12 +100,22 @@ function Start-AppWindow {
   Start-Process -FilePath $TargetUrl
 }
 
-function Test-ExistingServer {
-  param([int]$PortToCheck, [string]$ExpectedRoot)
-
-  $probe = $null
+# ask windows which ports are in use instead of knocking on all 21
+function Get-BusyPorts {
   try {
-    $probe = New-Object System.Net.Sockets.TcpClient
+    $network = [System.Net.NetworkInformation.IPGlobalProperties]::GetIPGlobalProperties()
+    return @($network.GetActiveTcpListeners() | ForEach-Object { $_.Port } |
+      Where-Object { $_ -ge $firstPort -and $_ -le $lastPort } | Sort-Object -Unique)
+  } catch {
+    return @($firstPort..$lastPort)
+  }
+}
+
+function Test-ExistingServer {
+  param([int]$PortToCheck)
+
+  $probe = New-Object System.Net.Sockets.TcpClient
+  try {
     $async = $probe.BeginConnect("127.0.0.1", $PortToCheck, $null, $null)
     if (-not $async.AsyncWaitHandle.WaitOne(200, $false)) {
       return $false
@@ -113,59 +126,86 @@ function Test-ExistingServer {
     $reqBytes = [System.Text.Encoding]::ASCII.GetBytes("GET /api/ping HTTP/1.1`r`nHost: 127.0.0.1`r`nConnection: close`r`n`r`n")
     $stream.Write($reqBytes, 0, $reqBytes.Length)
     $reader = New-Object System.IO.StreamReader($stream, [System.Text.Encoding]::UTF8)
-    $resp = $reader.ReadToEnd()
-    if ($resp -match [regex]::Escape("workslacker:" + $ExpectedRoot)) {
-      return $true
-    }
-    return $false
+    return $reader.ReadToEnd().EndsWith("`r`n`r`nworkslacker:" + $usbRoot, [System.StringComparison]::OrdinalIgnoreCase)
   } catch {
     return $false
   } finally {
-    if ($probe) {
-      $probe.Close()
-    }
+    $probe.Close()
   }
 }
 
-function Send-HttpResponse {
-  param(
-    [System.Net.Sockets.NetworkStream]$Stream,
-    [int]$StatusCode,
-    [string]$StatusText,
-    [string]$ContentType,
-    [byte[]]$BodyBytes
-  )
+function Get-SavedPort {
+  try {
+    return [int][System.IO.File]::ReadAllLines($portFile)[0]
+  } catch {
+    return 0
+  }
+}
 
-  $headerText = "HTTP/1.1 $StatusCode $StatusText`r`n" +
+# headers and body go out together, as one block of bytes
+function New-HttpResponse {
+  param([string]$Status, [string]$ContentType, [byte[]]$Body)
+
+  $headerBytes = [System.Text.Encoding]::ASCII.GetBytes("HTTP/1.1 $Status`r`n" +
     "Content-Type: $ContentType`r`n" +
-    "Content-Length: $($BodyBytes.Length)`r`n" +
+    "Content-Length: $($Body.Length)`r`n" +
     "Cache-Control: no-store`r`n" +
     "Access-Control-Allow-Origin: *`r`n" +
     "Access-Control-Allow-Methods: GET, POST, OPTIONS`r`n" +
     "Access-Control-Allow-Headers: Content-Type`r`n" +
-    "Connection: close`r`n`r`n"
-
-  $headerBytes = [System.Text.Encoding]::ASCII.GetBytes($headerText)
-  $Stream.Write($headerBytes, 0, $headerBytes.Length)
-  if ($BodyBytes.Length -gt 0) {
-    $Stream.Write($BodyBytes, 0, $BodyBytes.Length)
-  }
-  $Stream.Flush()
+    "Connection: close`r`n`r`n")
+  $response = New-Object byte[] ($headerBytes.Length + $Body.Length)
+  [System.Buffer]::BlockCopy($headerBytes, 0, $response, 0, $headerBytes.Length)
+  [System.Buffer]::BlockCopy($Body, 0, $response, $headerBytes.Length, $Body.Length)
+  return ,$response
 }
 
-function Get-MimeType {
-  param([string]$FilePath)
+function New-TextResponse {
+  param([string]$Status, [string]$Text, [string]$ContentType = "text/plain; charset=utf-8")
+  return ,(New-HttpResponse -Status $Status -ContentType $ContentType -Body $utf8NoBom.GetBytes($Text))
+}
 
-  $ext = [System.IO.Path]::GetExtension($FilePath).ToLowerInvariant()
-  if ($ext -eq ".html") { return "text/html; charset=utf-8" }
-  if ($ext -eq ".css") { return "text/css; charset=utf-8" }
-  if ($ext -eq ".js") { return "application/javascript; charset=utf-8" }
-  if ($ext -eq ".json") { return "application/json; charset=utf-8" }
-  if ($ext -eq ".png") { return "image/png" }
-  if ($ext -eq ".jpg" -or $ext -eq ".jpeg") { return "image/jpeg" }
-  if ($ext -eq ".svg") { return "image/svg+xml" }
-  if ($ext -eq ".ico") { return "image/x-icon" }
-  return "application/octet-stream"
+$mimeTypes = @{
+  ".html" = "text/html; charset=utf-8"
+  ".css" = "text/css; charset=utf-8"
+  ".js" = "application/javascript; charset=utf-8"
+  ".json" = "application/json; charset=utf-8"
+  ".png" = "image/png"
+  ".jpg" = "image/jpeg"
+  ".jpeg" = "image/jpeg"
+  ".svg" = "image/svg+xml"
+  ".ico" = "image/x-icon"
+}
+$fileCache = @{}
+
+# files stay in memory and are only read from the usb drive again after they change.
+# nothing outside the app folder is ever served, whatever the address says.
+function Get-FileResponse {
+  param([string]$RelativePath)
+
+  try {
+    $file = New-Object System.IO.FileInfo($usbRoot + [System.IO.Path]::DirectorySeparatorChar + $RelativePath)
+    $isInside = $file.FullName.StartsWith($rootFolder, [System.StringComparison]::OrdinalIgnoreCase)
+    if (-not $isInside -or -not $file.Exists) {
+      return $null
+    }
+    $cached = $fileCache[$file.FullName]
+    if ($null -eq $cached -or $cached.Changed -ne $file.LastWriteTimeUtc -or $cached.Size -ne $file.Length) {
+      $contentType = $mimeTypes[$file.Extension.ToLowerInvariant()]
+      if (-not $contentType) {
+        $contentType = "application/octet-stream"
+      }
+      $cached = @{
+        Changed = $file.LastWriteTimeUtc
+        Size = $file.Length
+        Response = New-HttpResponse -Status "200 OK" -ContentType $contentType -Body ([System.IO.File]::ReadAllBytes($file.FullName))
+      }
+      $fileCache[$file.FullName] = $cached
+    }
+    return ,$cached.Response
+  } catch {
+    return $null
+  }
 }
 
 function Save-PortableConfig {
@@ -173,204 +213,209 @@ function Save-PortableConfig {
 
   $parsed = $JsonPayload | ConvertFrom-Json
   $cleanJson = $parsed | ConvertTo-Json -Depth 10
-  $jsonPath = Join-Path $usbRoot "advisors.json"
-  $jsPath = Join-Path $usbRoot "advisors-config.js"
+  $jsonPath = [System.IO.Path]::Combine($usbRoot, "advisors.json")
+  $jsPath = [System.IO.Path]::Combine($usbRoot, "advisors-config.js")
   [System.IO.File]::WriteAllText($jsonPath, $cleanJson + "`r`n", $utf8NoBom)
   $jsBody = "// portable usb config loaded directly when double-clicking index.html over file://`r`n" +
     "window.USB_SAVED_CONFIG = " + $cleanJson + ";`r`n"
   [System.IO.File]::WriteAllText($jsPath, $jsBody, $utf8NoBom)
 }
 
-function Read-HttpRequest {
-  param([System.Net.Sockets.NetworkStream]$Stream)
+function Get-Response {
+  param([string]$Method, [string]$Path, [string]$Body)
 
-  $Stream.ReadTimeout = 5000
-  $buffer = New-Object byte[] 4096
-  $ms = New-Object System.IO.MemoryStream
-  $headerEndIndex = -1
-
-  while ($headerEndIndex -lt 0) {
-    $readCount = $Stream.Read($buffer, 0, $buffer.Length)
-    if ($readCount -le 0) {
-      break
+  if ($Method -eq "OPTIONS") {
+    return ,(New-TextResponse -Status "204 No Content" -Text "")
+  }
+  if ($Path -eq "/api/ping") {
+    return ,(New-TextResponse -Status "200 OK" -Text ("workslacker:" + $usbRoot))
+  }
+  if ($Path -eq "/api/config" -and $Method -eq "GET") {
+    $response = Get-FileResponse -RelativePath "advisors.json"
+    if ($null -eq $response) {
+      $response = New-TextResponse -Status "200 OK" -Text "{}" -ContentType "application/json; charset=utf-8"
     }
-    $ms.Write($buffer, 0, $readCount)
-    $soFar = $ms.ToArray()
-    for ($i = 0; $i -le ($soFar.Length - 4); $i++) {
-      if ($soFar[$i] -eq 13 -and $soFar[$i + 1] -eq 10 -and $soFar[$i + 2] -eq 13 -and $soFar[$i + 3] -eq 10) {
-        $headerEndIndex = $i
-        break
-      }
-    }
-    if ($ms.Length -gt 65536 -and $headerEndIndex -lt 0) {
-      return $null
-    }
+    return ,$response
   }
-
-  if ($headerEndIndex -lt 0) {
-    return $null
-  }
-
-  $allBytes = $ms.ToArray()
-  $headerString = [System.Text.Encoding]::ASCII.GetString($allBytes, 0, $headerEndIndex)
-  $lines = $headerString -split "`r`n"
-  if ($lines.Length -eq 0) {
-    return $null
-  }
-
-  $requestParts = $lines[0].Split(" ")
-  if ($requestParts.Length -lt 2) {
-    return $null
-  }
-
-  $contentLength = 0
-  for ($i = 1; $i -lt $lines.Length; $i++) {
-    $colonPos = $lines[$i].IndexOf(":")
-    if ($colonPos -gt 0) {
-      $hdrName = $lines[$i].Substring(0, $colonPos).Trim().ToLowerInvariant()
-      if ($hdrName -eq "content-length") {
-        $hdrVal = $lines[$i].Substring($colonPos + 1).Trim()
-        [void][int]::TryParse($hdrVal, [ref]$contentLength)
-      }
+  if ($Path -eq "/api/config" -and $Method -eq "POST") {
+    try {
+      Save-PortableConfig -JsonPayload $Body
+      return ,(New-TextResponse -Status "200 OK" -Text '{"status":"saved"}' -ContentType "application/json; charset=utf-8")
+    } catch {
+      return ,(New-TextResponse -Status "400 Bad Request" -Text '{"error":"invalid json config"}' -ContentType "application/json; charset=utf-8")
     }
   }
-
-  $bodyStart = $headerEndIndex + 4
-  $alreadyReadBody = $allBytes.Length - $bodyStart
-  if ($alreadyReadBody -lt $contentLength) {
-    $remaining = $contentLength - $alreadyReadBody
-    while ($remaining -gt 0) {
-      $toRead = [Math]::Min($buffer.Length, $remaining)
-      $readCount = $Stream.Read($buffer, 0, $toRead)
-      if ($readCount -le 0) {
-        break
-      }
-      $ms.Write($buffer, 0, $readCount)
-      $remaining = $remaining - $readCount
-    }
+  if ($Path.Contains("..")) {
+    return ,(New-TextResponse -Status "403 Forbidden" -Text "403 forbidden")
   }
 
-  $finalBytes = $ms.ToArray()
-  $bodyText = ""
-  if ($contentLength -gt 0 -and ($finalBytes.Length -ge ($bodyStart + $contentLength))) {
-    $bodyText = [System.Text.Encoding]::UTF8.GetString($finalBytes, $bodyStart, $contentLength)
+  $relativePath = $Path.TrimStart("/", "\")
+  if ($relativePath -eq "") {
+    $relativePath = "index.html"
   }
-
-  $rawTarget = $requestParts[1]
-  $queryPos = $rawTarget.IndexOf([char]63)
-  $cleanPath = $rawTarget
-  if ($queryPos -ge 0) {
-    $cleanPath = $rawTarget.Substring(0, $queryPos)
+  $response = Get-FileResponse -RelativePath $relativePath
+  if ($null -eq $response) {
+    $response = New-TextResponse -Status "404 Not Found" -Text "404 not found"
   }
-
-  return @{
-    Method = $requestParts[0].ToUpperInvariant()
-    Path = $cleanPath
-    Body = $bodyText
-  }
+  return ,$response
 }
 
-for ($checkPort = 8765; $checkPort -le 8785; $checkPort++) {
-  if (Test-ExistingServer -PortToCheck $checkPort -ExpectedRoot $usbRoot) {
-    Start-AppWindow -TargetUrl "http://127.0.0.1:$checkPort/"
+# add whatever just arrived to this connection. returns true once the whole request is here.
+function Read-RequestBytes {
+  param($Connection)
+
+  if ($Connection.Count -eq $Connection.Buffer.Length) {
+    $bigger = New-Object byte[] ($Connection.Buffer.Length * 4)
+    [System.Buffer]::BlockCopy($Connection.Buffer, 0, $bigger, 0, $Connection.Count)
+    $Connection.Buffer = $bigger
+  }
+  $received = $Connection.Socket.Receive($Connection.Buffer, $Connection.Count, $Connection.Buffer.Length - $Connection.Count, [System.Net.Sockets.SocketFlags]::None)
+  if ($received -le 0) {
+    throw "the browser closed this connection"
+  }
+  # only the new bytes need searching, plus 3 in case the blank line arrived in two pieces
+  $searchFrom = [Math]::Max(0, $Connection.Count - 3)
+  $Connection.Count += $received
+  $Connection.LastActive = [DateTime]::UtcNow
+
+  if ($Connection.BodyStart -lt 0) {
+    $newText = [System.Text.Encoding]::ASCII.GetString($Connection.Buffer, $searchFrom, $Connection.Count - $searchFrom)
+    $blankLine = $newText.IndexOf("`r`n`r`n", [System.StringComparison]::Ordinal)
+    if ($blankLine -lt 0) {
+      if ($Connection.Count -gt 65536) {
+        throw "the request headers are too long"
+      }
+      return $false
+    }
+    $Connection.BodyStart = $searchFrom + $blankLine + 4
+    $Connection.Header = [System.Text.Encoding]::ASCII.GetString($Connection.Buffer, 0, $Connection.BodyStart)
+    if ($Connection.Header -match "(?im)^content-length:[ \t]*(\d{1,8})[ \t]*\r?$") {
+      $Connection.BodyLength = [int]$Matches[1]
+    }
+    if ($Connection.BodyLength -gt 16777216) {
+      throw "the request is too large"
+    }
+  }
+  return $Connection.Count -ge ($Connection.BodyStart + $Connection.BodyLength)
+}
+
+function Send-Response {
+  param($Connection)
+
+  $requestLine = $Connection.Header.Substring(0, $Connection.Header.IndexOf("`r`n")).Split(" ")
+  if ($requestLine.Length -lt 2) {
+    return
+  }
+  $path = $requestLine[1].Split([char]63)[0]
+  $body = [System.Text.Encoding]::UTF8.GetString($Connection.Buffer, $Connection.BodyStart, $Connection.BodyLength)
+  $response = Get-Response -Method $requestLine[0].ToUpperInvariant() -Path $path -Body $body
+  [void]$Connection.Socket.Send($response)
+  $Connection.Socket.Shutdown([System.Net.Sockets.SocketShutdown]::Send)
+}
+
+# already running: try the port from last time first, then any other busy one
+$busyPorts = @(Get-BusyPorts)
+$savedPort = Get-SavedPort
+$portsToTry = @($busyPorts | Where-Object { $_ -eq $savedPort }) + @($busyPorts | Where-Object { $_ -ne $savedPort })
+foreach ($port in $portsToTry) {
+  if (Test-ExistingServer -PortToCheck $port) {
+    Start-AppWindow -TargetUrl "http://127.0.0.1:$port/"
     exit 0
   }
 }
 
 $listener = $null
 $activePort = 0
-for ($tryPort = 8765; $tryPort -le 8785; $tryPort++) {
+foreach ($port in ($firstPort..$lastPort)) {
   try {
-    $candidate = New-Object System.Net.Sockets.TcpListener([System.Net.IPAddress]::Loopback, $tryPort)
-    $candidate.Start()
-    $listener = $candidate
-    $activePort = $tryPort
+    $listener = New-Object System.Net.Sockets.TcpListener([System.Net.IPAddress]::Loopback, $port)
+    $listener.Start()
+    $activePort = $port
     break
   } catch {
+    $listener = $null
   }
 }
 
 if ($null -eq $listener) {
-  $fileFallback = "file:///" + ($usbRoot -replace "\\", "/") + "/index.html"
-  Start-AppWindow -TargetUrl $fileFallback
+  Start-AppWindow -TargetUrl ("file:///" + ($usbRoot -replace "\\", "/") + "/index.html")
   exit 0
 }
 
-$appUrl = "http://127.0.0.1:$activePort/"
-Start-AppWindow -TargetUrl $appUrl
+try {
+  [System.IO.File]::WriteAllLines($portFile, [string[]]@("$activePort", "$PID"))
+} catch {
+}
+Start-AppWindow -TargetUrl "http://127.0.0.1:$activePort/"
 
+# load the app's files while the browser is still opening
+foreach ($name in @("index.html", "style.css", "advisors-config.js", "app.js")) {
+  [void](Get-FileResponse -RelativePath $name)
+}
+
+# chrome opens spare connections that may never send anything, so only read from ones that have data waiting
+$connections = @{}
 try {
   while ($true) {
-    $client = $listener.AcceptTcpClient()
-    try {
-      $stream = $client.GetStream()
-      $req = Read-HttpRequest -Stream $stream
-      if ($null -eq $req) {
-        continue
-      }
+    $ready = New-Object System.Collections.ArrayList
+    [void]$ready.Add($listener.Server)
+    foreach ($socket in $connections.Keys) {
+      [void]$ready.Add($socket)
+    }
+    $waitMicroseconds = -1
+    if ($connections.Count -gt 0) {
+      $waitMicroseconds = 5000000
+    }
+    [System.Net.Sockets.Socket]::Select($ready, $null, $null, $waitMicroseconds)
 
-      if ($req.Method -eq "OPTIONS") {
-        Send-HttpResponse -Stream $stream -StatusCode 204 -StatusText "No Content" -ContentType "text/plain" -BodyBytes ([byte[]]@())
-        continue
-      }
-
-      if ($req.Path -eq "/api/ping") {
-        $pingBytes = $utf8NoBom.GetBytes("workslacker:" + $usbRoot)
-        Send-HttpResponse -Stream $stream -StatusCode 200 -StatusText "OK" -ContentType "text/plain; charset=utf-8" -BodyBytes $pingBytes
-        continue
-      }
-
-      if ($req.Path -eq "/api/config") {
-        $configPath = Join-Path $usbRoot "advisors.json"
-        if ($req.Method -eq "GET") {
-          if (Test-Path -LiteralPath $configPath -PathType Leaf) {
-            $jsonBytes = [System.IO.File]::ReadAllBytes($configPath)
-            Send-HttpResponse -Stream $stream -StatusCode 200 -StatusText "OK" -ContentType "application/json; charset=utf-8" -BodyBytes $jsonBytes
-          } else {
-            $emptyBytes = $utf8NoBom.GetBytes("{}")
-            Send-HttpResponse -Stream $stream -StatusCode 200 -StatusText "OK" -ContentType "application/json; charset=utf-8" -BodyBytes $emptyBytes
+    foreach ($socket in $ready) {
+      if ($socket -eq $listener.Server) {
+        try {
+          $accepted = $listener.AcceptSocket()
+          $accepted.NoDelay = $true
+          $accepted.SendTimeout = 5000
+          $connections[$accepted] = @{
+            Socket = $accepted
+            Buffer = New-Object byte[] 8192
+            Count = 0
+            Header = ""
+            BodyStart = -1
+            BodyLength = 0
+            LastActive = [DateTime]::UtcNow
           }
-          continue
+        } catch {
         }
-
-        if ($req.Method -eq "POST") {
-          try {
-            Save-PortableConfig -JsonPayload $req.Body
-            $okBytes = $utf8NoBom.GetBytes('{"status":"saved"}')
-            Send-HttpResponse -Stream $stream -StatusCode 200 -StatusText "OK" -ContentType "application/json; charset=utf-8" -BodyBytes $okBytes
-          } catch {
-            $errBytes = $utf8NoBom.GetBytes('{"error":"invalid json config"}')
-            Send-HttpResponse -Stream $stream -StatusCode 400 -StatusText "Bad Request" -ContentType "application/json; charset=utf-8" -BodyBytes $errBytes
-          }
-          continue
-        }
-      }
-
-      $relPath = $req.Path
-      if ($relPath -eq "/") {
-        $relPath = "/index.html"
-      }
-      $relPath = $relPath.TrimStart("/").Replace("/", "\")
-      if ($relPath.Contains("..")) {
-        $forbiddenBytes = $utf8NoBom.GetBytes("403 forbidden")
-        Send-HttpResponse -Stream $stream -StatusCode 403 -StatusText "Forbidden" -ContentType "text/plain" -BodyBytes $forbiddenBytes
         continue
       }
-
-      $fullFilePath = Join-Path $usbRoot $relPath
-      if (Test-Path -LiteralPath $fullFilePath -PathType Leaf) {
-        $fileBytes = [System.IO.File]::ReadAllBytes($fullFilePath)
-        $mime = Get-MimeType -FilePath $fullFilePath
-        Send-HttpResponse -Stream $stream -StatusCode 200 -StatusText "OK" -ContentType $mime -BodyBytes $fileBytes
-      } else {
-        $notFoundBytes = $utf8NoBom.GetBytes("404 not found")
-        Send-HttpResponse -Stream $stream -StatusCode 404 -StatusText "Not Found" -ContentType "text/plain" -BodyBytes $notFoundBytes
+      $isDone = $true
+      try {
+        $isDone = Read-RequestBytes -Connection $connections[$socket]
+        if ($isDone) {
+          Send-Response -Connection $connections[$socket]
+        }
+      } catch {
+        $isDone = $true
       }
-    } catch {
-    } finally {
-      $client.Close()
+      if ($isDone) {
+        $connections.Remove($socket)
+        $socket.Close()
+      }
+    }
+
+    $oldest = [DateTime]::UtcNow.AddSeconds(-20)
+    foreach ($socket in @($connections.Keys)) {
+      if ($connections[$socket].LastActive -lt $oldest) {
+        $connections.Remove($socket)
+        $socket.Close()
+      }
     }
   }
 } finally {
   $listener.Stop()
+  try {
+    if ([System.IO.File]::ReadAllLines($portFile)[1] -eq "$PID") {
+      [System.IO.File]::Delete($portFile)
+    }
+  } catch {
+  }
 }
