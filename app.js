@@ -2541,7 +2541,8 @@ function buildPaddedColumnDataUrl(sourceCanvas, startX, width, height, pad) {
   }
 }
 
-// detect full-height gray vertical divider lines inside wide short banners
+// detect full-height gray vertical divider lines inside wide short banners.
+// expects the original grayscale; contrast stretching would push the pale lines out of range.
 function detectVerticalBannerDividers(rawGray, width, height, scale) {
   const dividers = [];
   const yStart = Math.floor(height * 0.1);
@@ -2550,22 +2551,34 @@ function detectVerticalBannerDividers(rawGray, width, height, scale) {
   const xMin = Math.floor(width * 0.05);
   const xMax = Math.ceil(width * 0.95);
   const minGap = Math.max(80 * scale, Math.floor(width * 0.14));
+  const reach = Math.max(3, Math.round(4 * scale));
 
-  for (let x = xMin; x < xMax; x++) {
-    let grayCount = 0;
+  const columnAverage = new Float32Array(width);
+  for (let x = 0; x < width; x++) {
     let sum = 0;
     for (let y = yStart; y < yEnd; y++) {
+      sum += rawGray[y * width + x];
+    }
+    columnAverage[x] = sum / sampleRows;
+  }
+
+  for (let x = xMin; x < xMax; x++) {
+    const avg = columnAverage[x];
+    // a divider is a thin line, so the page on both sides must be lighter (skips gray panels and backgrounds)
+    const left = columnAverage[Math.max(0, x - reach)];
+    const right = columnAverage[Math.min(width - 1, x + reach)];
+    if (avg >= 242 || avg > left - 5 || avg > right - 5) {
+      continue;
+    }
+    let grayCount = 0;
+    for (let y = yStart; y < yEnd; y++) {
       const g = rawGray[y * width + x];
-      sum += g;
       if (g >= 140 && g <= 240) {
         grayCount++;
       }
     }
-    const avg = sum / sampleRows;
-    if (grayCount / sampleRows >= 0.7 && avg < 242) {
-      if (dividers.length === 0 || x - dividers[dividers.length - 1] >= minGap) {
-        dividers.push(x);
-      }
+    if (grayCount / sampleRows >= 0.7 && (dividers.length === 0 || x - dividers[dividers.length - 1] >= minGap)) {
+      dividers.push(x);
     }
   }
   return dividers;
@@ -2573,13 +2586,15 @@ function detectVerticalBannerDividers(rawGray, width, height, scale) {
 
 const MAX_OCR_PIXEL_COUNT = 4500000;
 const MAX_SCREENSHOT_FILE_SIZE_BYTES = 20 * 1024 * 1024;
-const OCR_CHAR_WHITELIST = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789 #:.,-/()[]|+@'&";
+// every character that normally shows up on tekion/awp screens; leaving one out makes tesseract guess a wrong one
+const OCR_CHAR_WHITELIST = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789 #:;.,-_/\\()[]{}|+=@'\"&*%$!?<>~";
 const OCR_VIN_ID_WHITELIST = "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789:#- ()[]";
 
 function rgbaToGrayscale(rgbaData, width, height) {
   const pixelCount = width * height;
   const gray = new Float32Array(pixelCount);
   let brightnessTotal = 0;
+  let darkPixelCount = 0;
 
   for (let p = 0; p < pixelCount; p++) {
     const i = p * 4;
@@ -2590,11 +2605,15 @@ function rgbaToGrayscale(rgbaData, width, height) {
     }
     gray[p] = lum;
     brightnessTotal += lum;
+    if (lum < 128) {
+      darkPixelCount++;
+    }
   }
 
   const avgBrightness = pixelCount > 0 ? brightnessTotal / pixelCount : 255;
-  // invert dark-mode screenshots so tesseract always reads dark text on a light background
-  const isDarkBackground = avgBrightness < 115;
+  // invert dark-mode screenshots so tesseract always reads dark text on a light background.
+  // go by what most pixels are, since a black header or sidebar can drag down the average of a light page.
+  const isDarkBackground = darkPixelCount > pixelCount / 2;
   if (isDarkBackground) {
     for (let p = 0; p < pixelCount; p++) {
       gray[p] = 255 - gray[p];
@@ -2664,6 +2683,8 @@ function unsharpMaskGrayscale(gray, width, height, amount) {
   return out;
 }
 
+// stretch faded screenshots to full contrast. clean ones already use the full range, so they are left alone:
+// clipping them would turn soft letter edges and pale table lines solid black.
 function stretchContrastGrayscale(gray) {
   const pixelCount = gray.length;
   const out = new Float32Array(pixelCount);
@@ -2691,9 +2712,18 @@ function stretchContrastGrayscale(gray) {
     return 255;
   };
 
-  const lowGray = percentileGray(0.02);
+  let lowGray = percentileGray(0.003);
   const highGray = percentileGray(0.98);
+  // when there is very little text, the 0.3% point can land on pale borders, so use the real ink level
+  const inkGray = percentileGray(0.0002);
+  if (lowGray - inkGray > 40) {
+    lowGray = inkGray;
+  }
   const contrastRange = highGray - lowGray;
+  if (contrastRange >= 170) {
+    out.set(gray);
+    return out;
+  }
 
   for (let p = 0; p < pixelCount; p++) {
     let contrasted;
@@ -2881,27 +2911,27 @@ function buildPaddedCanvasDataUrl(sourceCanvas, pad) {
   }
 }
 
-// upscale small tekion snips, deskew tilted shots, despeckle, sharpen, stretch contrast, and emit adaptive binarized copy
+// enlarge small tekion fonts as far as the pixel budget allows (tesseract reads 11-13px text poorly)
+function computeOcrScale(width, height) {
+  let scale = 2;
+  if (height < 160) {
+    scale = Math.min(4, Math.max(3, Math.ceil(240 / height)));
+    const maxScaleForWidth = Math.floor(3600 / width) || 1;
+    scale = Math.max(1, Math.min(scale, maxScaleForWidth));
+  }
+  return Math.min(scale, Math.sqrt(MAX_OCR_PIXEL_COUNT / (width * height)));
+}
+
+// upscale, fix dark mode, and deskew, then emit a clean grayscale copy plus sharpened and binarized fallbacks
 function preprocessImageForOcr(dataUrl) {
   return new Promise(function (resolve, reject) {
     const img = new Image();
     img.onload = function () {
       let workCanvas = null;
       let deskewCanvas = null;
-      let binCanvas = null;
       let grayState = null;
       try {
-        let scale = 1;
-        if (img.height < 160) {
-          scale = Math.min(4, Math.max(3, Math.ceil(240 / img.height)));
-          const maxScaleForWidth = Math.floor(3600 / img.width) || 1;
-          scale = Math.max(1, Math.min(scale, maxScaleForWidth));
-        } else if (img.width < 1400 || img.height < 500) {
-          scale = 2;
-        }
-
-        const pixelLimitScale = Math.sqrt(MAX_OCR_PIXEL_COUNT / (img.width * img.height));
-        scale = Math.min(scale, pixelLimitScale);
+        const scale = computeOcrScale(img.width, img.height);
         let scaledW = Math.max(1, Math.floor(img.width * scale));
         let scaledH = Math.max(1, Math.floor(img.height * scale));
         const pad = 24;
@@ -2956,16 +2986,13 @@ function preprocessImageForOcr(dataUrl) {
           }
         }
 
-        const despeckled = despeckleGrayscale3x3(grayState.gray, scaledW, scaledH);
-        const sharpened = unsharpMaskGrayscale(despeckled, scaledW, scaledH, 0.65);
-        const stretched = stretchContrastGrayscale(sharpened);
+        // the first pass reads this clean copy; sharpening and thresholding are only for fallback passes
+        const clean = stretchContrastGrayscale(grayState.gray);
+        const dividers = img.width / img.height >= 3.2
+          ? detectVerticalBannerDividers(grayState.gray, scaledW, scaledH, scale)
+          : [];
 
-        let dividers = [];
-        if (img.width / img.height >= 3.2) {
-          dividers = detectVerticalBannerDividers(stretched, scaledW, scaledH, scale);
-        }
-
-        writeGrayscaleToRgba(stretched, imageData.data);
+        writeGrayscaleToRgba(clean, imageData.data);
         workCtx.putImageData(imageData, 0, 0);
         const fullDataUrl = buildPaddedCanvasDataUrl(workCanvas, pad);
 
@@ -2988,21 +3015,18 @@ function preprocessImageForOcr(dataUrl) {
           }
         }
 
-        const binarized = adaptiveThresholdBradleyRoth(despeckled, scaledW, scaledH);
-        binCanvas = document.createElement("canvas");
-        binCanvas.width = scaledW;
-        binCanvas.height = scaledH;
-        const binCtx = binCanvas.getContext("2d");
-        let binarizedDataUrl = fullDataUrl;
-        if (binCtx) {
-          const binImageData = binCtx.createImageData(scaledW, scaledH);
-          writeGrayscaleToRgba(binarized, binImageData.data);
-          binCtx.putImageData(binImageData, 0, 0);
-          binarizedDataUrl = buildPaddedCanvasDataUrl(binCanvas, pad);
-        }
+        const despeckled = despeckleGrayscale3x3(grayState.gray, scaledW, scaledH);
+        const buildVariantDataUrl = function (gray) {
+          writeGrayscaleToRgba(gray, imageData.data);
+          workCtx.putImageData(imageData, 0, 0);
+          return buildPaddedCanvasDataUrl(workCanvas, pad);
+        };
+        const sharpenedDataUrl = buildVariantDataUrl(stretchContrastGrayscale(unsharpMaskGrayscale(despeckled, scaledW, scaledH, 0.65)));
+        const binarizedDataUrl = buildVariantDataUrl(adaptiveThresholdBradleyRoth(despeckled, scaledW, scaledH));
 
         resolve({
           fullDataUrl: fullDataUrl,
+          sharpenedDataUrl: sharpenedDataUrl,
           binarizedDataUrl: binarizedDataUrl,
           columnDataUrls: columnDataUrls.length >= 2 ? columnDataUrls : [],
           deskewAngleDeg: deskewAngleDeg,
@@ -3021,10 +3045,6 @@ function preprocessImageForOcr(dataUrl) {
         if (deskewCanvas) {
           deskewCanvas.width = 0;
           deskewCanvas.height = 0;
-        }
-        if (binCanvas) {
-          binCanvas.width = 0;
-          binCanvas.height = 0;
         }
         img.onload = null;
         img.onerror = null;
