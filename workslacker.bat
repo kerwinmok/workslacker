@@ -144,15 +144,20 @@ function Get-SavedPort {
 
 # headers and body go out together, as one block of bytes
 function New-HttpResponse {
-  param([string]$Status, [string]$ContentType, [byte[]]$Body)
+  param([string]$Status, [string]$ContentType, [byte[]]$Body, [switch]$AnyOrigin)
 
+  # advisors-config.js holds the same settings, and without this any site could load it with a script tag
+  $accessHeaders = "Cross-Origin-Resource-Policy: same-origin`r`n"
+  if ($AnyOrigin) {
+    $accessHeaders = "Access-Control-Allow-Origin: *`r`n" +
+      "Access-Control-Allow-Methods: GET, OPTIONS`r`n" +
+      "Access-Control-Allow-Headers: Content-Type`r`n"
+  }
   $headerBytes = [System.Text.Encoding]::ASCII.GetBytes("HTTP/1.1 $Status`r`n" +
     "Content-Type: $ContentType`r`n" +
     "Content-Length: $($Body.Length)`r`n" +
     "Cache-Control: no-store`r`n" +
-    "Access-Control-Allow-Origin: *`r`n" +
-    "Access-Control-Allow-Methods: GET, POST, OPTIONS`r`n" +
-    "Access-Control-Allow-Headers: Content-Type`r`n" +
+    $accessHeaders +
     "Connection: close`r`n`r`n")
   $response = New-Object byte[] ($headerBytes.Length + $Body.Length)
   [System.Buffer]::BlockCopy($headerBytes, 0, $response, 0, $headerBytes.Length)
@@ -161,8 +166,8 @@ function New-HttpResponse {
 }
 
 function New-TextResponse {
-  param([string]$Status, [string]$Text, [string]$ContentType = "text/plain; charset=utf-8")
-  return ,(New-HttpResponse -Status $Status -ContentType $ContentType -Body $utf8NoBom.GetBytes($Text))
+  param([string]$Status, [string]$Text, [string]$ContentType = "text/plain; charset=utf-8", [switch]$AnyOrigin)
+  return ,(New-HttpResponse -Status $Status -ContentType $ContentType -Body $utf8NoBom.GetBytes($Text) -AnyOrigin:$AnyOrigin)
 }
 
 $mimeTypes = @{
@@ -221,14 +226,34 @@ function Save-PortableConfig {
   [System.IO.File]::WriteAllText($jsPath, $jsBody, $utf8NoBom)
 }
 
-function Get-Response {
-  param([string]$Method, [string]$Path, [string]$Body)
+# any website open in the browser can send requests here, so check who is asking.
+# a host name that isn't ours means another site pointed its own domain at this pc.
+# an origin that isn't ours means the page asking for the config, or saving it, belongs to another site.
+function Test-RequestAllowed {
+  param([string]$Header, [string]$Path)
 
-  if ($Method -eq "OPTIONS") {
-    return ,(New-TextResponse -Status "204 No Content" -Text "")
+  if ($Header -notmatch "(?im)^host:[ \t]*(127\.0\.0\.1|localhost)(:\d+)?[ \t]*\r?$") {
+    return $false
   }
-  if ($Path -eq "/api/ping") {
-    return ,(New-TextResponse -Status "200 OK" -Text ("workslacker:" + $usbRoot))
+  if ($Path -eq "/api/config" -and $Header -match "(?im)^origin:(?![ \t]*http://(127\.0\.0\.1|localhost):$activePort[ \t]*\r?$)") {
+    return $false
+  }
+  return $true
+}
+
+function Get-Response {
+  param([string]$Method, [string]$Path, [string]$Header, [string]$Body)
+
+  if (-not (Test-RequestAllowed -Header $Header -Path $Path)) {
+    return ,(New-TextResponse -Status "403 Forbidden" -Text "403 forbidden")
+  }
+  # open-workslacker.html looks for the server from a file:// page, so ping is the one answer other origins may read
+  $isPing = $Path -eq "/api/ping"
+  if ($Method -eq "OPTIONS") {
+    return ,(New-TextResponse -Status "204 No Content" -Text "" -AnyOrigin:$isPing)
+  }
+  if ($isPing) {
+    return ,(New-TextResponse -Status "200 OK" -Text ("workslacker:" + $usbRoot) -AnyOrigin)
   }
   if ($Path -eq "/api/config" -and $Method -eq "GET") {
     $response = Get-FileResponse -RelativePath "advisors.json"
@@ -308,7 +333,7 @@ function Send-Response {
   }
   $path = $requestLine[1].Split([char]63)[0]
   $body = [System.Text.Encoding]::UTF8.GetString($Connection.Buffer, $Connection.BodyStart, $Connection.BodyLength)
-  $response = Get-Response -Method $requestLine[0].ToUpperInvariant() -Path $path -Body $body
+  $response = Get-Response -Method $requestLine[0].ToUpperInvariant() -Path $path -Header $Connection.Header -Body $body
   [void]$Connection.Socket.Send($response)
   $Connection.Socket.Shutdown([System.Net.Sockets.SocketShutdown]::Send)
 }
