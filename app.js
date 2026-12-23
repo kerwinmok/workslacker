@@ -155,9 +155,26 @@ function normalizeLoadedTemplates(list) {
 
 // shared vin prefixes (bmw, mini, and rolls-royce) and text parsing regexes
 const KNOWN_VIN_PREFIXES = ["WBA", "WBS", "WBY", "WBW", "WBX", "WMW", "WMZ", "5UX", "5YM", "5UM", "3MW", "3MF", "4US", "SCA", "SBA", "SCB", "SLA"];
-const NON_NAME_WORD_REGEX = /\b(ave|avenue|st|street|rd|road|blvd|drive|dr|hwy|suite|unit|apt|bmw|rolls|royce|ghost|phantom|cullinan|spectre|wraith|dawn|mini|cooper|countryman|clubman|paceman|jcw|hardtop|convertible|aceman|tekion|awp|customer|client|odometer|mileage|km|mi|status|active|inactive|pending|service|appointment|advisor|vin|ro|repair|order|year|model|vehicle|plate|license|invoiced|drop|off|dropoff|loaner|tech|assigned|notes|tag|notify|again|cancel|reschedule|edit|upcoming|last|visit|email|phone|door|sedan|coupe|suv|gran|touring|xdrive|sdrive|electric|hybrid|waiter|shuttle|valet)\b/i;
-const PHONE_EXTRACT_REGEX = /(?:^|[^0-9A-Za-z])((?:\+?1[-.:\s\u2013\u2014]*)?[\[(]?[2-9][0-9]{2}[\])]?[-.:\s\u2013\u2014]*[0-9]{3}[-.:\s\u2013\u2014]*[0-9]{4})(?![0-9])/;
-const PHONE_SCRUB_REGEX = /(^|[^0-9A-Za-z])(?:\+?1[-.:\s\u2013\u2014]*)?[\[(]?[2-9][0-9]{2}[\])]?[-.:\s\u2013\u2014]*[0-9]{3}[-.:\s\u2013\u2014]*[0-9]{4}(?![0-9])/g;
+// words that never belong in a customer name (vehicle, crm column, and address words)
+const NON_NAME_WORD_REGEX = /\b(ave|avenue|rd|road|blvd|drive|hwy|suite|unit|apt|bmw|rolls|cullinan|mini|countryman|clubman|paceman|jcw|hardtop|convertible|aceman|tekion|awp|customer|client|odometer|mileage|km|status|active|inactive|pending|service|appointment|advisor|vin|repair|order|year|model|vehicle|plate|license|invoiced|drop|off|dropoff|loaner|tech|assigned|notes|tag|notify|again|cancel|reschedule|edit|upcoming|last|visit|email|phone|door|sedan|coupe|suv|gran|touring|xdrive|sdrive|electric|hybrid|waiter|shuttle|valet)\b/i;
+// words that are real names too (Dawn Cooper, David St. Clair, Mi Young Kim), so they only count in a vehicle, address, or id context
+const VEHICLE_PHRASE_REGEX = /\bcooper[ \t]+(?:s|se|sd|d|e|all4|works)\b|\b(?:ghost|phantom|wraith|dawn|spectre)[ \t]+(?:ewb|extended|series|black[ \t]+badge|drophead)\b/i;
+const AMBIGUOUS_SINGLE_WORD_REGEX = /^(?:cooper|dawn|ghost|phantom|wraith|spectre|royce|street|st|dr|mi|ro)\.?$/i;
+const TRAILING_STREET_WORD_REGEX = /\b(?:st|street|dr)\.?$/i;
+// field labels that ocr puts beside numbers; they are never an unlabeled customer name
+const FIELD_LABEL_WORD_REGEX = /\b(?:id|ids|ref|reference|ext|extension|invoice|number|num|job|po|total|amount|qty|quantity|balance|due|account|acct|member|profile|dms|cust|hours|labour|labor|parts|code|dealer|dealership|store|mobile|cell|tel|fax|address|city|province|postal|name|date|time|estimate|deposit)\b/i;
+const FULL_STREET_WORD_REGEX = /\b(?:ave|avenue|street|rd|road|blvd|boulevard|cres|crescent|hwy|highway)\b/i;
+const NUMBERED_STREET_REGEX = /(?:^|[^#\d])\d{1,5}[A-Za-z]?[ \t]+(?:[A-Za-z0-9.'-]+[ \t]+){1,4}(?:st|dr|drive|way|lane|ln|court|ct|place|pl|terrace|pkwy|parkway)\b/i;
+const CITY_PROVINCE_REGEX = /(?:[a-z],?[ \t]+|,[ \t]*)(?:BC|AB|SK|MB|ON|QC|NB|NS|PE|NL)\b/;
+const UNIT_OR_POSTAL_REGEX = /\b(?:suite|unit|apt)\b[ \t.#]*\d|\bp\.?o\.?[ \t]*box\b|\b[A-Z]\d[A-Z][ \t-]?\d[A-Z]\d\b|,[ \t]*[A-Z]{2}[ \t]+\d{5}\b/i;
+
+const PHONE_CORE_PATTERN = "(?:\\+?1[-.: \\t\\u2013\\u2014]*)?[\\[(]?[2-9][0-9]{2}[\\])]?[-.: \\t\\u2013\\u2014]*[0-9]{3}[-.: \\t\\u2013\\u2014]*[0-9]{4}";
+const PHONE_EXTRACT_REGEX = new RegExp("(?:^|[^0-9A-Za-z])(" + PHONE_CORE_PATTERN + ")(?![0-9])");
+const PHONE_SCRUB_REGEX = new RegExp("(^|[^0-9A-Za-z])" + PHONE_CORE_PATTERN + "(?![0-9])", "g");
+const PHONE_LABEL_REGEX = /\b(phone|ph|mobile|cell(?:ular|phone)?|tel(?:ephone)?|home|work(?![ \t]*order)|primary|contact)(?![A-Za-z])(?:[ \t]*(?:number|num\.?|no\.?|#))?[ \t:;#=.()[\]\/-]*(?:\|[ \t:]*)?(?:\n[ \t:]*)?/gi;
+const PHONE_OCR_DIGITS = { O: "0", o: "0", I: "1", l: "1", S: "5", B: "8" };
+const NON_PHONE_ID_REGEX = /\b(?:ref(?:erence)?|(?:repair[ \t]+)?order|ro|invoice|inv|po|ticket|case|claim|tracking|tag|stock|id|policy|conf(?:irmation)?)\b[ \t]*(?:no\.?|num(?:ber)?\.?|id)?[ \t:;#=.|-]*\d{5,}(?![\d-])/gi;
+const DEALERSHIP_LINE_REGEX = /\b(?:store|dealer(?:ship)?|parts|fax|reception|advisor|service[ \t]+(?:dept|department|centre|center|desk))\b/i;
 
 // keeps track of what i currently have selected on the screen
 const appState = {
@@ -1177,7 +1194,9 @@ const VIN_TRANSLITERATION = {
   S: 2, T: 3, U: 4, V: 5, W: 6, X: 7, Y: 8, Z: 9
 };
 const VIN_WEIGHTS = [8, 7, 6, 5, 4, 3, 2, 10, 0, 9, 8, 7, 6, 5, 4, 3, 2];
-const VIN_FIELD_STOP_REGEX = /\b(?:customer|cust\.?|client|account|acct\.?|name|phone|tel|cell|mobile|email|advisor|repair\s+order|tag|plate|mileage|odometer|model|year|status|date|time|service|concern|notes)\b|\bro\s*[:#]|\|/i;
+const VIN_LOOKALIKE_DIGITS = { B: "8", S: "5", Z: "2", G: "6", D: "0", T: "7", L: "1" };
+const VIN_VDS_SWAPS = { B: "8", 8: "B", S: "5", 5: "S", G: "6", 6: "G", D: "0", 0: "D", Z: "2", 2: "Z", L: "1", 1: "L" };
+const VIN_FIELD_STOP_REGEX = /\b(?:customer|cust\.?|client|account|acct\.?|name|phone|tel|cell|mobile|email|advisor|repair\s+order|tag|plate|mileage|odometer|model|year|status|date|time|service|concern|notes|home|work|primary|fax|ref|invoice)\b|\bro\s*[:#]|\|/i;
 const VIN_EXTENDED_PREFIXES = KNOWN_VIN_PREFIXES.concat(["SUX", "SYM", "SUM", "W8A", "W8S", "W8W", "W8X", "W8Y"]);
 const VIN_PREFIX_FLEX_REGEX = new RegExp(
   "(?:^|[^A-Za-z0-9])((?:" +
@@ -1187,6 +1206,10 @@ const VIN_PREFIX_FLEX_REGEX = new RegExp(
   ")[A-Za-z0-9 \\t:\\-.\n]{12,42})",
   "gi"
 );
+
+function replaceDigitLookalikes(text) {
+  return text.replace(/[BSZGDTL]/g, function (ch) { return VIN_LOOKALIKE_DIGITS[ch]; });
+}
 
 function computeVinCheckDigit(vin17) {
   const v = String(vin17 || "").toUpperCase();
@@ -1236,11 +1259,18 @@ function findLowercaseLIndices(rawAlnum) {
   return [];
 }
 
-function tryRepairVinByCheckDigit(fixed, lowerLIndices) {
+// repair ocr lookalikes, but only when the iso 3779 check digit proves the result
+function tryRepairVinByCheckDigit(fixed, lowerLIndices, allowVdsRepair) {
+  const digitSerial = fixed.slice(0, 12) + replaceDigitLookalikes(fixed.slice(12));
+  if (isValidVinCheckDigit(digitSerial)) {
+    return digitSerial;
+  }
   if (isValidVinCheckDigit(fixed)) {
     return fixed;
   }
 
+  // a lowercase l in an uppercase vin is almost always a 1, so later repairs build on that reading first
+  const bases = [];
   if (Array.isArray(lowerLIndices) && lowerLIndices.length > 0) {
     const chars = fixed.split("");
     for (let i = 0; i < lowerLIndices.length; i++) {
@@ -1249,40 +1279,52 @@ function tryRepairVinByCheckDigit(fixed, lowerLIndices) {
         chars[idx] = "1";
       }
     }
-    const lowerLCandidate = chars.join("");
-    if (isValidVinCheckDigit(lowerLCandidate)) {
-      return lowerLCandidate;
+    bases.push(chars.join(""));
+  }
+  bases.push(fixed);
+  const unrepaired = bases[0];
+
+  for (let b = 0; b < bases.length; b++) {
+    // no real vin starts with BMW; it is a misread 3MW
+    bases[b] = bases[b].replace(/^BMW/, "3MW");
+    if (isValidVinCheckDigit(bases[b])) {
+      return bases[b];
     }
   }
 
-  // Only attempt conservative single-char OCR swaps at check digit (8) or serial digits (12..16).
-  // Never alter index 11 (plant code), where letters like B are legitimately used by BMW.
-  const checkDigitMap = { S: "5", B: "8", Z: "2", G: "6", D: "0", L: "1", T: "7" };
-  const serialDigitMap = { B: "8", S: "5", Z: "2", G: "6", D: "0", T: "7", L: "1" };
-  const validCandidates = [];
-
-  const ch8 = fixed.charAt(8);
-  if (!/[0-9X]/.test(ch8) && Object.prototype.hasOwnProperty.call(checkDigitMap, ch8)) {
-    const cand = fixed.slice(0, 8) + checkDigitMap[ch8] + fixed.slice(9);
-    if (isValidVinCheckDigit(cand) && validCandidates.indexOf(cand) === -1) {
-      validCandidates.push(cand);
-    }
-  }
-
-  for (let pos = 12; pos <= 16; pos++) {
-    const ch = fixed.charAt(pos);
-    if (Object.prototype.hasOwnProperty.call(serialDigitMap, ch)) {
-      const cand = fixed.slice(0, pos) + serialDigitMap[ch] + fixed.slice(pos + 1);
-      if (isValidVinCheckDigit(cand) && validCandidates.indexOf(cand) === -1) {
-        validCandidates.push(cand);
+  // the last 5 characters are always digits. never alter index 11 (plant code), where B is legitimate.
+  const fixCheckDigit = function (vin) {
+    const digit = VIN_LOOKALIKE_DIGITS[vin.charAt(8)];
+    return digit ? vin.slice(0, 8) + digit + vin.slice(9) : vin;
+  };
+  for (let b = 0; b < bases.length; b++) {
+    const serialFixed = bases[b].slice(0, 12) + replaceDigitLookalikes(bases[b].slice(12));
+    const candidates = [serialFixed, fixCheckDigit(serialFixed), fixCheckDigit(bases[b])];
+    for (let c = 0; c < candidates.length; c++) {
+      if (isValidVinCheckDigit(candidates[c])) {
+        return candidates[c];
       }
     }
+    bases[b] = candidates[1];
   }
 
-  if (validCandidates.length === 1) {
-    return validCandidates[0];
+  // last resort: one lookalike swap in positions 3..7, and only if a single swap fits the check digit
+  if (allowVdsRepair) {
+    const vdsCandidates = [];
+    for (let pos = 3; pos <= 7; pos++) {
+      const swap = VIN_VDS_SWAPS[bases[0].charAt(pos)];
+      if (swap) {
+        const cand = bases[0].slice(0, pos) + swap + bases[0].slice(pos + 1);
+        if (isValidVinCheckDigit(cand)) {
+          vdsCandidates.push(cand);
+        }
+      }
+    }
+    if (vdsCandidates.length === 1) {
+      return vdsCandidates[0];
+    }
   }
-  return fixed;
+  return unrepaired;
 }
 
 function scoreVinCandidate(vin, isLabeled) {
@@ -1320,7 +1362,7 @@ function scoreVinCandidate(vin, isLabeled) {
 }
 
 // clean up a vin candidate and fix common ocr lookalikes (O/Q -> 0, I -> 1, SUX -> 5UX, W8A -> WBA)
-function normalizeVinCandidate(rawToken, allowShort) {
+function normalizeVinCandidate(rawToken, allowShort, options) {
   if (!rawToken) {
     return "";
   }
@@ -1357,12 +1399,18 @@ function normalizeVinCandidate(rawToken, allowShort) {
 
   if (fixed.length === 17) {
     if (/^[A-HJ-NPR-Z0-9]{17}$/.test(fixed) && rawDigitCount >= 1 && fixedDigitCount >= 3 && !/^\d{17}$/.test(fixed)) {
-      return tryRepairVinByCheckDigit(fixed, findLowercaseLIndices(rawAlnum));
+      const allowVdsRepair = Boolean(options && options.fromOcr)
+        && (Boolean(options.isLabeled) || KNOWN_VIN_PREFIXES.indexOf(fixed.slice(0, 3)) !== -1);
+      return tryRepairVinByCheckDigit(fixed, findLowercaseLIndices(rawAlnum), allowVdsRepair);
     }
     return "";
   }
 
   if (allowShort && fixed.length >= 7 && fixed.length < 17) {
+    // an awp last 7 always ends in 5 digits
+    if (fixed.length === 7 && fixedDigitCount >= 3 && /^[0-9]{5}$/.test(replaceDigitLookalikes(fixed.slice(2)))) {
+      fixed = fixed.slice(0, 2) + replaceDigitLookalikes(fixed.slice(2));
+    }
     if (/^[A-HJ-NPR-Z0-9]{7,16}$/.test(fixed) && rawDigitCount >= 2 && fixedDigitCount >= 3) {
       return fixed;
     }
@@ -1411,6 +1459,7 @@ function extractRawChunks(text) {
 function extractAndCleanVin(rawText) {
   const result = {
     vin: "",
+    score: -1,
     matchedTokens: []
   };
   if (!rawText || rawText.trim() === "") {
@@ -1454,7 +1503,7 @@ function extractAndCleanVin(rawText) {
   }
 
   // Pass 1: explicitly labeled VIN (tolerates stray spaces, colons, dots, and up to 2 line wraps)
-  const labeledRegex = /\b(?:v[ \t.]*i[ \t.]*n\.?|vehicle[ \t]+id(?:entification)?(?:[ \t]*(?:no\.?|num\.?|number|#))?|chassis(?:[ \t]*(?:no\.?|#))?)(?:[ \t]*(?:no\.?|num\.?|number|#))?(?:[ \t:;#=\-\u2013\u2014•]*\r?\n?){1,2}[ \t:;#=\-\u2013\u2014•]*/gi;
+  const labeledRegex = /\b(?:v[ \t.]*[i1l][ \t.]*n\.?|vehicle[ \t]+id(?:entification)?(?:[ \t]*(?:no\.?|num\.?|number|#))?|chassis(?:[ \t]*(?:no\.?|#))?)(?:[ \t]*(?:no\.?|num\.?|number|#))?(?:[ \t]*\(?last[ \t]*7(?:[ \t]*digits)?\)?)?(?:[ \t:;#=\-\u2013\u2014•]*\r?\n?){1,2}[ \t:;#=\-\u2013\u2014•]*(?:\|[ \t:;#=-]*)?/gi;
   let labeledMatch = labeledRegex.exec(text);
   while (labeledMatch !== null) {
     const startIdx = labeledMatch.index + labeledMatch[0].length;
@@ -1462,6 +1511,8 @@ function extractAndCleanVin(rawText) {
     const boundedWindow = truncateAtVinStopToken(rawWindow);
     const chunks = extractRawChunks(boundedWindow);
     let found17ForLabel = false;
+    // "Vincent 48291" is a name, not a vin label glued to its value
+    const isInsideWord = /[A-Za-z]$/.test(labeledMatch[0]) && /^[A-Za-z]/.test(rawWindow);
 
     for (let s = 0; s < chunks.length && s <= 2; s++) {
       let compact = "";
@@ -1481,7 +1532,7 @@ function extractAndCleanVin(rawText) {
         if (compact.length >= 17) {
           const spanText = boundedWindow.slice(chunks[s].start, chunks[e].end);
           const trimmedTo17 = sliceSpanForExactAlnumCount(spanText, 17);
-          const clean17 = normalizeVinCandidate(trimmedTo17, false);
+          const clean17 = normalizeVinCandidate(trimmedTo17, false, { fromOcr: true, isLabeled: true });
           if (clean17 !== "") {
             addCandidate(trimmedTo17, clean17, true, false);
             found17ForLabel = true;
@@ -1494,7 +1545,7 @@ function extractAndCleanVin(rawText) {
       }
     }
 
-    if (!found17ForLabel && chunks.length > 0) {
+    if (!found17ForLabel && !isInsideWord && chunks.length > 0) {
       let shortSpan = chunks[0].text;
       if (chunks[0].text.length < 7 && chunks.length > 1) {
         const between01 = boundedWindow.slice(chunks[0].end, chunks[1].start);
@@ -1511,6 +1562,18 @@ function extractAndCleanVin(rawText) {
     labeledMatch = labeledRegex.exec(text);
   }
 
+  // awp screens label the short vin as "Last 7" or "AWP" instead of "VIN"
+  const last7Regex = /\b(last[ \t]*(?:7|seven)(?:[ \t]*(?:digits|of|vin))*|awp(?:[ \t]*(?:#|no\.?|vin|last[ \t]*7))*)[ \t:;#=-]*\n?[ \t:;#=-]*(?:\|[ \t:;#=-]*)?([A-Za-z0-9]{7}|[A-Za-z0-9]{1,6}[ \t-]+[A-Za-z0-9]{1,6})(?![A-Za-z0-9])/gi;
+  let last7Match = last7Regex.exec(text);
+  while (last7Match !== null) {
+    const last7 = normalizeVinCandidate(last7Match[2], true);
+    const isAllDigits = /^[0-9]+$/.test(last7);
+    if (/^[A-Z0-9]{2}[0-9]{5}$/.test(last7) && (!isAllDigits || /last/i.test(last7Match[1]))) {
+      addCandidate(last7Match[2], last7, true, false);
+    }
+    last7Match = last7Regex.exec(text);
+  }
+
   // Pass 2: resilient scan anchored on known BMW/MINI/RR prefixes (handles spaces, colons, or line breaks)
   VIN_PREFIX_FLEX_REGEX.lastIndex = 0;
   let prefixMatch = VIN_PREFIX_FLEX_REGEX.exec(text);
@@ -1521,7 +1584,7 @@ function extractAndCleanVin(rawText) {
       const trimmedSpan = sliceSpanForExactAlnumCount(rawSpan, 17);
       const newlineCount = (trimmedSpan.match(/\n/g) || []).length;
       if (newlineCount <= 2) {
-        const cleanedPrefixVin = normalizeVinCandidate(trimmedSpan, false);
+        const cleanedPrefixVin = normalizeVinCandidate(trimmedSpan, false, { fromOcr: true });
         if (cleanedPrefixVin !== "" && KNOWN_VIN_PREFIXES.indexOf(cleanedPrefixVin.slice(0, 3)) !== -1) {
           addCandidate(trimmedSpan, cleanedPrefixVin, false, false);
         }
@@ -1535,7 +1598,7 @@ function extractAndCleanVin(rawText) {
   let tokenMatch = tokenRegex.exec(text);
   while (tokenMatch !== null) {
     const rawToken = tokenMatch[1];
-    const cleaned = normalizeVinCandidate(rawToken, false);
+    const cleaned = normalizeVinCandidate(rawToken, false, { fromOcr: true });
     if (cleaned !== "") {
       addCandidate(rawToken, cleaned, false, false);
     }
@@ -1555,7 +1618,7 @@ function extractAndCleanVin(rawText) {
       for (let s = 0; s < chunks.length; s++) {
         let compact = "";
         for (let e = s; e < chunks.length; e++) {
-          if ((e - s + 1) > 6 || VIN_FIELD_STOP_REGEX.test(chunks[e].text)) {
+          if ((e - s + 1) > 6 || VIN_FIELD_STOP_REGEX.test(chunks[e].text) || /^(?=.*[a-z])[A-Za-z]{4,}$/.test(chunks[e].text)) {
             break;
           }
           if (e > s) {
@@ -1567,7 +1630,7 @@ function extractAndCleanVin(rawText) {
           compact += chunks[e].text;
           if (compact.length === 17) {
             const spanText = winText.slice(chunks[s].start, chunks[e].end);
-            const cleaned = normalizeVinCandidate(spanText, false);
+            const cleaned = normalizeVinCandidate(spanText, false, { fromOcr: true });
             if (cleaned !== "") {
               addCandidate(spanText, cleaned, false, true);
             }
@@ -1589,6 +1652,7 @@ function extractAndCleanVin(rawText) {
     return b.score - a.score;
   });
   result.vin = candidates[0].vin;
+  result.score = candidates[0].score;
   return result;
 }
 
