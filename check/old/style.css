@@ -1,0 +1,678 @@
+/* my color variables for dark mode (default) */
+:root {
+  color-scheme: dark;
+  --bg-main: #0b0f17;
+  --bg-card: #131a26;
+  --bg-input: #0e141f;
+  --border-color: #243044;
+  --text-main: #f0f4f8;
+  --text-muted: #8b9bb4;
+  --bmw-blue: #1c69d4;
+  --bmw-blue-hover: #2d7be5;
+  --bmw-sky: #0066b1;
+  --bmw-navy: #0c2340;
+  --bmw-red: #e22718;
+  --success: #18b26b;
+  --chip-bg: #1a2436;
+  --chip-active: #1c69d4;
+  --shadow: 0 8px 24px rgba(0, 0, 0, 0.35);
+}
+
+/* light mode colors when i want a brighter screen at work */
+body.light-theme {
+  color-scheme: light;
+  --bg-main: #f2f5f9;
+  --bg-card: #ffffff;
+  --bg-input: #f8fafc;
+  --border-color: #d4dce8;
+  --text-main: #111827;
+  --text-muted: #5b6b82;
+  --chip-bg: #e8eef6;
+  --chip-active: #1c69d4;
+  --shadow: 0 6px 18px rgba(15, 23, 42, 0.08);
+}
+
+/* basic reset */
+* {
+  box-sizing: border-box;
+  margin: 0;
+  padding: 0;
+}
+
+body {
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+  background-color: var(--bg-main);
+  color: var(--text-main);
+  min-height: 100vh;
+  display: flex;
+  flex-direction: column;
+  line-height: 1.4;
+}
+
+/* top navigation bar */
+.topbar {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 0.75rem;
+  padding: 0.45rem 1.2rem;
+  background-color: var(--bg-card);
+  border-bottom: 1px solid var(--border-color);
+}
+
+.subtitle {
+  font-size: 0.78rem;
+  color: var(--text-muted);
+  text-transform: uppercase;
+  letter-spacing: 0.6px;
+}
+
+.header-actions {
+  display: flex;
+  gap: 0.5rem;
+  flex-wrap: wrap;
+}
+
+/* 3-column grid so everything fits on one monitor */
+.dashboard-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr 1.12fr;
+  gap: 0.85rem;
+  padding: 0.85rem 1.2rem;
+  flex: 1;
+  align-items: stretch;
+}
+
+.panel {
+  display: flex;
+  flex-direction: column;
+  gap: 0.85rem;
+  min-width: 0;
+}
+
+.card {
+  background-color: var(--bg-card);
+  border: 1px solid var(--border-color);
+  border-radius: 8px;
+  padding: 0.9rem 1rem;
+  box-shadow: none;
+  display: flex;
+  flex-direction: column;
+  gap: 0.65rem;
+}
+
+.full-height-card,
+.grow-card {
+  flex: 1;
+}
+
+.card-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  border-bottom: 1px solid var(--border-color);
+  padding-bottom: 0.5rem;
+}
+
+.card-header h2 {
+  font-size: 0.92rem;
+  text-transform: uppercase;
+  letter-spacing: 0.5px;
+  font-weight: 700;
+}
+
+/* buttons for switching email mode */
+.mode-toggle {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 0.45rem;
+}
+
+.mode-btn {
+  padding: 0.55rem 0.4rem;
+  border-radius: 7px;
+  border: 1px solid var(--border-color);
+  background-color: var(--bg-input);
+  color: var(--text-main);
+  font-weight: 600;
+  font-size: 0.84rem;
+  cursor: pointer;
+  transition: background-color 0.15s ease, border-color 0.15s ease;
+}
+
+.mode-btn:hover {
+  border-color: var(--bmw-blue);
+}
+
+.mode-btn.active {
+  background-color: var(--bmw-blue);
+  border-color: var(--bmw-blue);
+  color: #ffffff;
+}
+
+/* text fields and inputs */
+.form-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 0.65rem;
+}
+
+.field-group {
+  display: flex;
+  flex-direction: column;
+  gap: 0.32rem;
+}
+
+.grow-group {
+  flex: 1;
+}
+
+.grow-group textarea {
+  flex: 1;
+  min-height: 110px;
+}
+
+.notes-group textarea {
+  min-height: 84px;
+  resize: vertical;
+}
+
+/* only labels that name a field are uppercase; labels styled as buttons stay lowercase */
+.field-group > label,
+.field-label {
+  font-size: 0.76rem;
+  font-weight: 600;
+  color: var(--text-muted);
+  text-transform: uppercase;
+  letter-spacing: 0.4px;
+}
+
+input[type="text"],
+input[type="email"],
+input[type="search"],
+select,
+textarea {
+  width: 100%;
+  padding: 0.52rem 0.65rem;
+  background-color: var(--bg-input);
+  border: 1px solid var(--border-color);
+  border-radius: 6px;
+  color: var(--text-main);
+  font-size: 0.88rem;
+  font-family: inherit;
+}
+
+input:focus,
+textarea:focus {
+  outline: none;
+  border-color: var(--bmw-blue);
+}
+
+.input-with-action {
+  display: flex;
+  gap: 0.4rem;
+}
+
+.field-wide {
+  grid-column: 1 / -1;
+}
+
+.input-with-action input {
+  flex: 1;
+  min-width: 0;
+}
+
+/* fixed-width letters make all 17 vin characters easy to check */
+input[type="text"].vin-input {
+  font-family: Consolas, "Cascadia Mono", Menlo, monospace;
+  font-size: 1rem;
+  letter-spacing: 0.06em;
+}
+
+.helper-text {
+  font-size: 0.72rem;
+  color: var(--text-muted);
+}
+
+/* clickable pills for advisors and services */
+.chip-container {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.38rem;
+}
+
+.chip {
+  padding: 0.36rem 0.65rem;
+  border-radius: 999px;
+  border: 1px solid var(--border-color);
+  background-color: var(--chip-bg);
+  color: var(--text-main);
+  font-size: 0.78rem;
+  font-weight: 500;
+  cursor: pointer;
+  transition: all 0.12s ease;
+}
+
+.chip:hover {
+  border-color: var(--bmw-blue);
+}
+
+.chip.active {
+  background-color: var(--chip-active);
+  border-color: var(--chip-active);
+  color: #ffffff;
+}
+
+.advisor-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+  padding: 0.28rem 0.45rem 0.28rem 0.65rem;
+}
+
+.chip-name-btn {
+  background: none;
+  border: none;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+  padding: 0;
+}
+
+.chip-remove-btn {
+  background: none;
+  border: none;
+  color: inherit;
+  opacity: 0.6;
+  font-size: 0.9rem;
+  line-height: 1;
+  padding: 0.05rem 0.22rem;
+  border-radius: 999px;
+  cursor: pointer;
+}
+
+.chip-remove-btn:hover {
+  opacity: 1;
+  background-color: rgba(226, 39, 24, 0.22);
+  color: #ff6b60;
+}
+
+button,
+.btn {
+  font-family: inherit;
+}
+
+/* general button styles */
+.btn {
+  padding: 0.5rem 0.78rem;
+  border-radius: 6px;
+  border: 1px solid transparent;
+  font-size: 0.82rem;
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background-color 0.15s ease, opacity 0.15s ease;
+}
+
+.btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.btn-primary {
+  background-color: var(--bmw-blue);
+  color: #ffffff;
+}
+
+.btn-primary:hover:not(:disabled) {
+  background-color: var(--bmw-blue-hover);
+}
+
+.btn-accent {
+  background-color: var(--bmw-sky);
+  color: #ffffff;
+}
+
+.btn-accent:hover:not(:disabled) {
+  background-color: var(--bmw-blue-hover);
+}
+
+.btn-secondary {
+  background-color: var(--chip-bg);
+  color: var(--text-main);
+  border-color: var(--border-color);
+}
+
+.btn-secondary:hover:not(:disabled) {
+  border-color: var(--bmw-blue);
+}
+
+.btn-danger {
+  background-color: rgba(226, 39, 24, 0.16);
+  color: #ff6b60;
+  border-color: rgba(226, 39, 24, 0.4);
+}
+
+.btn-danger:hover {
+  background-color: var(--bmw-red);
+  color: #ffffff;
+}
+
+.btn-small {
+  padding: 0.42rem 0.68rem;
+  font-size: 0.78rem;
+}
+
+.btn-large {
+  padding: 0.68rem 0.95rem;
+  font-size: 0.9rem;
+  width: 100%;
+}
+
+/* compact screenshot drop and paste box */
+.paste-zone {
+  flex: 1;
+  min-height: 130px;
+  border: 2px dashed var(--border-color);
+  border-radius: 8px;
+  background-color: var(--bg-input);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0.65rem;
+  text-align: center;
+  overflow: hidden;
+  position: relative;
+}
+
+.paste-zone:focus,
+.paste-zone:hover {
+  border-color: var(--bmw-blue);
+}
+
+.paste-placeholder {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.4rem;
+  max-width: 330px;
+}
+
+.paste-title {
+  font-size: 0.88rem;
+}
+
+.paste-desc {
+  font-size: 0.76rem;
+  color: var(--text-muted);
+}
+
+.screenshot-preview-wrap {
+  width: 100%;
+  height: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.screenshot-preview-wrap img {
+  max-width: 100%;
+  max-height: 195px;
+  border-radius: 6px;
+  object-fit: contain;
+  border: 1px solid var(--border-color);
+}
+
+.screenshot-toolbar {
+  display: flex;
+  gap: 0.45rem;
+  align-items: center;
+}
+
+.screenshot-btns {
+  display: flex;
+  gap: 0.35rem;
+  flex-shrink: 0;
+}
+
+.ocr-status-box {
+  flex: 1;
+  padding: 0.42rem 0.6rem;
+  border-radius: 6px;
+  background-color: var(--bg-input);
+  border: 1px solid var(--border-color);
+  font-size: 0.76rem;
+  color: var(--text-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.raw-ocr-panel {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 0.4rem;
+}
+
+.raw-ocr-panel textarea {
+  font-family: Consolas, "Cascadia Mono", Menlo, monospace;
+  font-size: 0.76rem;
+  min-height: 90px;
+  resize: vertical;
+}
+
+.preview-meta-grid {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+}
+
+.template-toolbar {
+  padding-bottom: 0.55rem;
+  border-bottom: 1px solid var(--border-color);
+}
+
+.settings-section { display: flex; flex-direction: column; gap: 0.55rem; }
+.settings-section-heading { display: flex; align-items: center; justify-content: space-between; gap: 1rem; }
+.settings-section-heading h3 { font-size: 0.95rem; }
+.settings-section-heading p { color: var(--text-muted); font-size: 0.78rem; }
+.settings-list { display: flex; flex-direction: column; gap: 0.35rem; max-height: 220px; overflow: auto; }
+.settings-row { display: flex; align-items: center; justify-content: space-between; gap: 0.75rem; padding: 0.35rem 0; border-bottom: 1px solid var(--border-color); font-size: 0.84rem; }
+.row-actions { display: flex; align-items: center; gap: 0.35rem; }
+.template-editor { display: flex; flex-direction: column; gap: 0.55rem; padding: 0.75rem; border: 1px solid var(--border-color); border-radius: 7px; }
+.template-editor-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 0.6rem; }
+.template-editor textarea { min-height: 180px; resize: vertical; }
+.template-editor-actions, .add-category-row { display: flex; gap: 0.45rem; }
+.add-category-row input { flex: 1; min-width: 0; }
+.add-service-row { display: grid; grid-template-columns: 1.3fr 1fr auto; gap: 0.4rem; }
+
+/* right column email copy buttons */
+.dispatch-buttons {
+  display: flex;
+  flex-direction: column;
+  gap: 0.45rem;
+}
+
+.dispatch-row-secondary {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 0.45rem;
+}
+
+.toast-message {
+  padding: 0.5rem 0.7rem;
+  border-radius: 6px;
+  background-color: var(--bg-input);
+  border-left: 4px solid var(--bmw-blue);
+  font-size: 0.8rem;
+  color: var(--text-main);
+}
+
+/* popup settings window */
+.modal-backdrop {
+  position: fixed;
+  inset: 0;
+  background-color: rgba(0, 0, 0, 0.68);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 1rem;
+  z-index: 50;
+}
+
+.modal-card {
+  background-color: var(--bg-card);
+  border: 1px solid var(--border-color);
+  border-radius: 10px;
+  width: 100%;
+  max-width: 760px;
+  max-height: 90vh;
+  overflow-y: auto;
+  padding: 1.1rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.9rem;
+  box-shadow: var(--shadow);
+}
+
+.modal-body {
+  display: flex;
+  flex-direction: column;
+  gap: 0.85rem;
+}
+
+.divider {
+  border: none;
+  border-top: 1px solid var(--border-color);
+}
+
+.settings-advisor-list {
+  display: flex;
+  flex-direction: column;
+  gap: 0.4rem;
+  max-height: 220px;
+  overflow-y: auto;
+}
+
+.advisor-row-item {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 0.4rem;
+  padding: 0.42rem 0.6rem;
+  background-color: var(--bg-input);
+  border: 1px solid var(--border-color);
+  border-radius: 6px;
+  font-size: 0.84rem;
+}
+
+.advisor-row-item input {
+  flex: 1;
+  min-width: 0;
+}
+
+select:focus, input:focus, textarea:focus { outline: none; border-color: var(--bmw-blue); }
+
+.add-advisor-row {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: 0.4rem;
+  margin-top: 0.35rem;
+}
+
+.settings-config-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  align-items: center;
+}
+
+.file-label-inline {
+  display: inline-flex;
+  align-items: center;
+}
+
+.hidden {
+  display: none !important;
+}
+
+/* side by side: fit the window, let long lists scroll inside their own card */
+@media (min-width: 1181px) {
+  body {
+    height: 100vh;
+    min-height: 700px;
+  }
+
+  .dashboard-grid,
+  .panel {
+    min-height: 0;
+  }
+
+  /* a safety net for very short windows or an open raw ocr box */
+  .panel {
+    overflow-y: auto;
+    scrollbar-width: thin;
+  }
+
+  .paste-card,
+  .paste-zone {
+    flex: 0 0 auto;
+  }
+
+  .paste-zone {
+    height: 190px;
+  }
+
+  .full-height-card,
+  .full-height-card .grow-group {
+    min-height: 0;
+  }
+
+  .advisor-chips {
+    max-height: 104px;
+    overflow-y: auto;
+    scrollbar-width: thin;
+  }
+
+  .panel:nth-child(2) .grow-card {
+    min-height: 0;
+  }
+
+  .services-group {
+    flex: 1 1 auto;
+    min-height: 0;
+  }
+
+  .service-chips {
+    flex: 0 1 auto;
+    min-height: 100px;
+    overflow-y: auto;
+    scrollbar-width: thin;
+    align-content: flex-start;
+  }
+
+  .notes-group {
+    flex: 1 0 auto;
+  }
+
+  .notes-group textarea {
+    flex: 1;
+    resize: none;
+  }
+}
+
+/* stack columns if i shrink the browser window */
+@media (max-width: 1180px) {
+  .dashboard-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+@media (max-width: 620px) {
+  .template-editor-grid, .add-service-row { grid-template-columns: 1fr; }
+  .settings-row { align-items: flex-start; flex-direction: column; }
+  .row-actions { align-self: flex-end; }
+  .topbar { flex-direction: column; align-items: flex-start; }
+  .screenshot-toolbar { flex-direction: column; align-items: stretch; }
+}

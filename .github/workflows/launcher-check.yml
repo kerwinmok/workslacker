@@ -1,0 +1,18 @@
+name: launcher check
+on:
+  push:
+    branches: [launcher-check]
+permissions:
+  contents: read
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+      - run: pip install -q playwright psutil
+      - run: node --test tests/parser.test.cjs
+        shell: cmd
+      - run: python check/check.py
+        env:
+          PYTHONIOENCODING: utf-8

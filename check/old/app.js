@@ -1,0 +1,4130 @@
+// keys i use to save my settings in browser localstorage
+const STORAGE_KEYS = {
+  ADVISORS: "bmw_service_advisors_v1",
+  CC_LIST: "bmw_service_cc_v1",
+  SIGNATURE: "bmw_service_signature_v1",
+  THEME: "bmw_service_theme_v1",
+  TEMPLATES: "bmw_service_templates_v1",
+  SERVICES: "bmw_service_services_v1",
+  CATEGORIES: "bmw_service_categories_v1"
+};
+
+// starter list of advisors and managers before i customize them in settings
+const DEFAULT_ADVISORS = [
+  { name: "David Kung", email: "" },
+  { name: "Ken Chao", email: "" },
+  { name: "Philip Chen", email: "" },
+  { name: "Kreig Barker", email: "" },
+  { name: "Jack Pagtalunan", email: "" },
+  { name: "Quentin Pink", email: "" },
+  { name: "Jason Mah", email: "" },
+  { name: "Jason Tabo", email: "" },
+  { name: "Martyn Marsh", email: "" },
+  { name: "Andrew McKinnon", email: "" }
+];
+
+// starter list of quick cc contacts
+const DEFAULT_CC_LIST = [
+  { name: "Service Dispatch", email: "dispatch@thebmwstore.ca" },
+  { name: "BDC / Appointments", email: "appointments@thebmwstore.ca" }
+];
+
+// my default email sign-off (empty by default since outlook already appends my signature)
+const DEFAULT_SIGNATURE = "";
+
+const DEFAULT_SERVICES = [
+  { name: "Oil Service", category: "Oil Change" },
+  { name: "Brake Fluid Flush", category: "Maintenance" },
+  { name: "Cabin Microfilter", category: "Maintenance" },
+  { name: "Engine Air Filter", category: "Maintenance" },
+  { name: "Vehicle Check Inspection", category: "Maintenance" },
+  { name: "Front Brakes (Pads & Rotors)", category: "Brakes" },
+  { name: "Rear Brakes (Pads & Rotors)", category: "Brakes" },
+  { name: "Four-Wheel Alignment", category: "Maintenance" },
+  { name: "Seasonal Tire Swap", category: "Tires" },
+  { name: "Spark Plugs Replacement", category: "Maintenance" },
+  { name: "Coolant Flush", category: "Maintenance" },
+  { name: "12V Battery Replacement", category: "Electrical" },
+  { name: "Warning Light / Diagnostics", category: "Diagnostics" },
+  { name: "Extended Warranty Inquiry", category: "Customer Concern" }
+];
+
+const DEFAULT_CATEGORIES = ["Price Quote", "Oil Change", "Status Update", "Callback", "Maintenance", "Brakes", "Tires", "Diagnostics", "Electrical", "Customer Concern", "Other"];
+
+const DEFAULT_TEMPLATES = [
+  {
+    id: "quote-standard",
+    mode: "quote",
+    name: "Standard Quote",
+    subject: "PRICE QUOTE: {{customerAndNumber}}",
+    body: "Hello {{advisorName}},\n\nCould you please provide a price quote for the request below?\n\nCustomer Name: {{customerName}}\n{{customerNumberLine}}\nPhone Number: {{customerPhone}}\nVIN: {{vin}}\nCustomer Concerns: {{serviceDetails}}\n\n{{signature}}"
+  },
+  {
+    id: "quote-maintenance",
+    mode: "quote",
+    name: "Oil / Maintenance",
+    subject: "PRICE QUOTE: {{customerAndNumber}}",
+    body: "Hello {{advisorName}},\n\nCould you please provide a price quote and availability for the maintenance service below?\n\nCustomer Name: {{customerName}}\n{{customerNumberLine}}\nPhone Number: {{customerPhone}}\nVIN: {{vin}}\nCustomer Concerns: {{serviceDetails}}\n\n{{signature}}"
+  },
+  {
+    id: "quote-brakes-tires",
+    mode: "quote",
+    name: "Brakes / Tires",
+    subject: "PRICE QUOTE: {{customerAndNumber}}",
+    body: "Hello {{advisorName}},\n\nCould you please provide a parts and labor quote for the brake/tire request below?\n\nCustomer Name: {{customerName}}\n{{customerNumberLine}}\nPhone Number: {{customerPhone}}\nVIN: {{vin}}\nCustomer Concerns: {{serviceDetails}}\n\n{{signature}}"
+  },
+  {
+    id: "status-general",
+    mode: "status",
+    name: "General Status",
+    subject: "STATUS UPDATE: {{customerAndNumber}}",
+    body: "Hello {{advisorName}},\n\nCould you please provide a status update for the customer below?\n\nCustomer Name: {{customerName}}\n{{customerNumberLine}}\nPhone Number: {{customerPhone}}\nVIN: {{vin}}\nCustomer Concerns: {{serviceDetails}}\n\n{{signature}}"
+  },
+  {
+    id: "status-ready",
+    mode: "status",
+    name: "Ready for Pickup?",
+    subject: "STATUS UPDATE: {{customerAndNumber}}",
+    body: "Hello {{advisorName}},\n\nThe customer below called to check if their vehicle is ready for pickup. Could you please provide an update?\n\nCustomer Name: {{customerName}}\n{{customerNumberLine}}\nPhone Number: {{customerPhone}}\nVIN: {{vin}}\nCustomer Concerns: {{serviceDetails}}\n\n{{signature}}"
+  },
+  {
+    id: "status-eta",
+    mode: "status",
+    name: "Parts / Repair ETA",
+    subject: "STATUS UPDATE: {{customerAndNumber}}",
+    body: "Hello {{advisorName}},\n\nThe customer below is asking for an updated ETA on parts/repairs. Could you please advise?\n\nCustomer Name: {{customerName}}\n{{customerNumberLine}}\nPhone Number: {{customerPhone}}\nVIN: {{vin}}\nCustomer Concerns: {{serviceDetails}}\n\n{{signature}}"
+  },
+  {
+    id: "callback-standard",
+    mode: "callback",
+    name: "Standard Callback",
+    subject: "CALLBACK: {{customerAndNumber}}",
+    body: "Hello {{advisorName}},\n\nCould you please give the customer below a call back?\n\nCustomer Name: {{customerName}}\n{{customerNumberLine}}\nPhone Number: {{customerPhone}}\nVIN: {{vin}}\nCustomer Concerns: {{serviceDetails}}\n\n{{signature}}"
+  },
+  {
+    id: "callback-urgent",
+    mode: "callback",
+    name: "Urgent Callback",
+    subject: "CALLBACK: {{customerAndNumber}}",
+    body: "Hello {{advisorName}},\n\nThe customer below requested a callback as soon as possible regarding the issue below.\n\nCustomer Name: {{customerName}}\n{{customerNumberLine}}\nPhone Number: {{customerPhone}}\nVIN: {{vin}}\nCustomer Concerns: {{serviceDetails}}\n\n{{signature}}"
+  },
+  {
+    id: "callback-booking",
+    mode: "callback",
+    name: "Follow-Up / Booking",
+    subject: "CALLBACK: {{customerAndNumber}}",
+    body: "Hello {{advisorName}},\n\nCould you please call the customer below back to follow up or schedule their appointment?\n\nCustomer Name: {{customerName}}\n{{customerNumberLine}}\nPhone Number: {{customerPhone}}\nVIN: {{vin}}\nCustomer Concerns: {{serviceDetails}}\n\n{{signature}}"
+  }
+];
+
+function inferTemplateMode(template) {
+  if (!template) return "quote";
+  const rawMode = String(template.mode || "").toLowerCase();
+  if (rawMode === "quote" || rawMode === "status" || rawMode === "callback") {
+    return rawMode;
+  }
+  const hint = (String(template.category || "") + " " + String(template.name || "") + " " + String(template.id || "")).toLowerCase();
+  if (hint.indexOf("status") !== -1) return "status";
+  if (hint.indexOf("callback") !== -1 || hint.indexOf("call back") !== -1) return "callback";
+  return "quote";
+}
+
+function formatModeLabel(mode) {
+  if (mode === "status") return "Status Update";
+  if (mode === "callback") return "Callback";
+  return "Price Quote";
+}
+
+function isLegacyBundledTemplates(list) {
+  if (!Array.isArray(list) || list.length !== 4) return false;
+  const legacyIds = ["price-quote", "oil-change", "status-update", "callback"];
+  for (let i = 0; i < list.length; i++) {
+    if (!list[i] || legacyIds.indexOf(list[i].id) === -1) return false;
+  }
+  return true;
+}
+
+function normalizeLoadedTemplates(list) {
+  return list.filter(function (item) {
+    return item && typeof item.id === "string" && typeof item.name === "string" && typeof item.subject === "string" && typeof item.body === "string";
+  }).map(function (item) {
+    const body = item.body.replace(/^([ \t]*)Problem\s*\/\s*Service[ \t]*:/gim, "$1Customer Concerns:");
+    return Object.assign({}, item, { mode: inferTemplateMode(item), body: body });
+  });
+}
+
+// shared vin prefixes (bmw, mini, and rolls-royce) and text parsing regexes
+const KNOWN_VIN_PREFIXES = ["WBA", "WBS", "WBY", "WBW", "WBX", "WMW", "WMZ", "5UX", "5YM", "5UM", "3MW", "3MF", "4US", "SCA", "SBA", "SCB", "SLA"];
+// words that never belong in a customer name (vehicle, crm column, and address words)
+const NON_NAME_WORD_REGEX = /\b(ave|avenue|rd|road|blvd|drive|hwy|suite|unit|apt|bmw|rolls|cullinan|mini|countryman|clubman|paceman|jcw|hardtop|convertible|aceman|tekion|awp|customer|client|odometer|mileage|km|status|active|inactive|pending|service|appointment|advisor|vin|repair|order|year|model|vehicle|plate|license|invoiced|drop|off|dropoff|loaner|tech|assigned|notes|tag|notify|again|cancel|reschedule|edit|upcoming|last|visit|email|phone|door|sedan|coupe|suv|gran|touring|xdrive|sdrive|electric|hybrid|waiter|shuttle|valet)\b/i;
+// words that are real names too (Dawn Cooper, David St. Clair, Mi Young Kim), so they only count in a vehicle, address, or id context
+const VEHICLE_PHRASE_REGEX = /\bcooper[ \t]+(?:s|se|sd|d|e|all4|works)\b|\b(?:ghost|phantom|wraith|dawn|spectre)[ \t]+(?:ewb|extended|series|black[ \t]+badge|drophead)\b/i;
+const AMBIGUOUS_SINGLE_WORD_REGEX = /^(?:cooper|dawn|ghost|phantom|wraith|spectre|royce|street|st|dr|mi|ro)\.?$/i;
+const TRAILING_STREET_WORD_REGEX = /\b(?:st|street|dr)\.?$/i;
+// field labels that ocr puts beside numbers; they are never an unlabeled customer name
+const FIELD_LABEL_WORD_REGEX = /\b(?:id|ids|ref|reference|ext|extension|invoice|number|num|job|po|total|amount|qty|quantity|balance|due|account|acct|member|profile|dms|cust|hours|labour|labor|parts|code|dealer|dealership|store|mobile|cell|tel|fax|address|city|province|postal|name|date|time|estimate|deposit)\b/i;
+const FULL_STREET_WORD_REGEX = /\b(?:ave|avenue|street|rd|road|blvd|boulevard|cres|crescent|hwy|highway)\b/i;
+const NUMBERED_STREET_REGEX = /(?:^|[^#\d])\d{1,5}[A-Za-z]?[ \t]+(?:[A-Za-z0-9.'-]+[ \t]+){1,4}(?:st|dr|drive|way|lane|ln|court|ct|place|pl|terrace|pkwy|parkway)\b/i;
+const CITY_PROVINCE_REGEX = /(?:[a-z],?[ \t]+|,[ \t]*)(?:BC|AB|SK|MB|ON|QC|NB|NS|PE|NL)\b/;
+const UNIT_OR_POSTAL_REGEX = /\b(?:suite|unit|apt)\b[ \t.#]*\d|\bp\.?o\.?[ \t]*box\b|\b[A-Z]\d[A-Z][ \t-]?\d[A-Z]\d\b|,[ \t]*[A-Z]{2}[ \t]+\d{5}\b/i;
+
+const PHONE_CORE_PATTERN = "(?:\\+?1[-.: \\t\\u2013\\u2014]*)?[\\[(]?[2-9][0-9]{2}[\\])]?[-.: \\t\\u2013\\u2014]*[0-9]{3}[-.: \\t\\u2013\\u2014]*[0-9]{4}";
+const PHONE_EXTRACT_REGEX = new RegExp("(?:^|[^0-9A-Za-z])(" + PHONE_CORE_PATTERN + ")(?![0-9])");
+const PHONE_SCRUB_REGEX = new RegExp("(^|[^0-9A-Za-z])" + PHONE_CORE_PATTERN + "(?![0-9])", "g");
+const PHONE_LABEL_REGEX = /\b(phone|ph|mobile|cell(?:ular|phone)?|tel(?:ephone)?|home|work(?![ \t]*order)|primary|contact)(?![A-Za-z])(?:[ \t]*(?:number|num\.?|no\.?|#))?[ \t:;#=.()[\]\/-]*(?:\|[ \t:]*)?(?:\n[ \t:]*)?/gi;
+const PHONE_OCR_DIGITS = { O: "0", o: "0", I: "1", l: "1", S: "5", B: "8" };
+const NON_PHONE_ID_REGEX = /\b(?:ref(?:erence)?|(?:repair[ \t]+)?order|ro|invoice|inv|po|ticket|case|claim|tracking|tag|stock|id|policy|conf(?:irmation)?)\b[ \t]*(?:no\.?|num(?:ber)?\.?|id)?[ \t:;#=.|-]*\d{5,}(?![\d-])/gi;
+const DEALERSHIP_LINE_REGEX = /\b(?:store|dealer(?:ship)?|parts|fax|reception|advisor|service[ \t]+(?:dept|department|centre|center|desk))\b/i;
+
+// keeps track of what i currently have selected on the screen
+const appState = {
+  mode: "quote",
+  advisors: [],
+  ccContacts: [],
+  selectedCcEmails: [],
+  selectedAdvisorIndex: -1,
+  selectedServices: [],
+  services: DEFAULT_SERVICES.slice(),
+  categories: DEFAULT_CATEGORIES.slice(),
+  templates: DEFAULT_TEMPLATES.map(function (template) { return Object.assign({}, template); }),
+  activeTemplateId: "",
+  previewEdited: false,
+  editingTemplateId: "",
+  closeModalAfterTemplateSave: false,
+  signature: DEFAULT_SIGNATURE,
+  screenshotDataUrl: ""
+};
+
+let activeScreenshotFileReader = null;
+let activeScreenshotOcrRun = null;
+let screenshotOcrTermination = Promise.resolve();
+
+// check whether we are running from the local usb server
+function isLocalUsbServer() {
+  if (window.location.protocol !== "http:" && window.location.protocol !== "https:") {
+    return false;
+  }
+  const host = window.location.hostname;
+  if (host === "127.0.0.1" || host === "localhost") {
+    return true;
+  }
+  return false;
+}
+
+// build a single portable config payload for localstorage, usb json, and export
+function buildConfigPayload() {
+  return {
+    advisors: appState.advisors,
+    ccList: appState.ccContacts,
+    signature: appState.signature,
+    services: appState.services,
+    categories: appState.categories,
+    templates: appState.templates
+  };
+}
+
+// apply a parsed config object onto appState safely
+function applyConfigObject(cfg) {
+  if (!cfg || typeof cfg !== "object") {
+    return false;
+  }
+  if (Array.isArray(cfg.advisors)) {
+    appState.advisors = cfg.advisors;
+  }
+  if (Array.isArray(cfg.ccList)) {
+    appState.ccContacts = cfg.ccList;
+  }
+  if (typeof cfg.signature === "string") {
+    appState.signature = cfg.signature;
+  }
+  if (Array.isArray(cfg.services)) {
+    appState.services = cfg.services.filter(function (item) {
+      return item && typeof item.name === "string" && typeof item.category === "string";
+    });
+  }
+  if (Array.isArray(cfg.categories)) appState.categories = cfg.categories.filter(function (item) { return typeof item === "string"; });
+  if (Array.isArray(cfg.templates) && cfg.templates.length > 0) {
+    const normalized = normalizeLoadedTemplates(cfg.templates);
+    if (normalized.length > 0 && !isLegacyBundledTemplates(normalized)) {
+      appState.templates = normalized;
+    }
+  }
+  return true;
+}
+
+// update usb sync note inside the settings popup
+function setUsbSyncStatus(text) {
+  const statusEl = document.getElementById("usb-sync-status");
+  if (statusEl) {
+    statusEl.textContent = text;
+  }
+}
+
+// pull my saved advisors, cc list, signature, and theme from usb fallback + localstorage
+function loadSavedSettings() {
+  if (window.USB_SAVED_CONFIG) {
+    applyConfigObject(window.USB_SAVED_CONFIG);
+  } else {
+    appState.advisors = DEFAULT_ADVISORS.slice();
+    appState.ccContacts = DEFAULT_CC_LIST.slice();
+    appState.signature = DEFAULT_SIGNATURE;
+  }
+
+  const savedAdvisorsRaw = localStorage.getItem(STORAGE_KEYS.ADVISORS);
+  if (savedAdvisorsRaw) {
+    try {
+      appState.advisors = JSON.parse(savedAdvisorsRaw);
+    } catch (err) {
+      // keep default list
+    }
+  }
+
+  const savedCcRaw = localStorage.getItem(STORAGE_KEYS.CC_LIST);
+  if (savedCcRaw) {
+    try {
+      appState.ccContacts = JSON.parse(savedCcRaw);
+    } catch (err) {
+      // keep default list
+    }
+  }
+
+  const savedSignature = localStorage.getItem(STORAGE_KEYS.SIGNATURE);
+  if (savedSignature !== null) {
+    appState.signature = savedSignature;
+  }
+
+  const savedTheme = localStorage.getItem(STORAGE_KEYS.THEME);
+  if (savedTheme === "light") {
+    document.body.classList.remove("dark-theme");
+    document.body.classList.add("light-theme");
+    const themeBtn = document.getElementById("theme-toggle-btn");
+    if (themeBtn) {
+      themeBtn.textContent = "dark mode";
+    }
+  }
+
+  [["TEMPLATES", "templates"], ["SERVICES", "services"], ["CATEGORIES", "categories"]].forEach(function (keyPair) {
+    const raw = localStorage.getItem(STORAGE_KEYS[keyPair[0]]);
+    if (!raw) return;
+    try {
+      const value = JSON.parse(raw);
+      if (Array.isArray(value)) {
+        if (keyPair[1] === "services") {
+          appState.services = value.filter(function (item) { return item && typeof item.name === "string" && typeof item.category === "string"; });
+        } else if (keyPair[1] === "templates") {
+          const normalized = normalizeLoadedTemplates(value);
+          if (normalized.length > 0 && !isLegacyBundledTemplates(normalized)) {
+            appState.templates = normalized;
+          }
+        } else {
+          appState.categories = value.filter(function (item) { return typeof item === "string"; });
+        }
+      }
+    } catch (err) {
+      // keep the bundled defaults
+    }
+  });
+  addMissingDefaultCustomerConcernServices();
+}
+
+function addMissingDefaultCustomerConcernServices() {
+  const defaultCustomerConcerns = DEFAULT_SERVICES.filter(function (service) {
+    return service.category === "Customer Concern";
+  });
+  if (!appState.categories.some(function (category) { return category.toLowerCase() === "customer concern"; })) {
+    appState.categories.push("Customer Concern");
+  }
+  defaultCustomerConcerns.forEach(function (defaultService) {
+    const alreadyExists = appState.services.some(function (service) {
+      return service.name.toLowerCase() === defaultService.name.toLowerCase();
+    });
+    if (!alreadyExists) {
+      appState.services.push(Object.assign({}, defaultService));
+    }
+  });
+}
+
+// select an advisor by index and populate the advisor name field
+function selectAdvisorByIndex(idx) {
+  if (idx < 0 || idx >= appState.advisors.length) {
+    return;
+  }
+  const advisor = appState.advisors[idx];
+  appState.selectedAdvisorIndex = idx;
+  const nameInput = document.getElementById("advisor-name-input");
+  if (nameInput) {
+    nameInput.value = advisor.name;
+  }
+  renderAdvisorPills();
+  updateEmailPreview();
+}
+
+// add a new advisor (or select it if already present) and persist to storage/usb
+function addOrSelectAdvisorByName(rawName) {
+  const trimmed = String(rawName || "").trim();
+  if (trimmed === "") {
+    showToast("enter advisor name.");
+    return false;
+  }
+
+  const existingIdx = appState.advisors.findIndex(function (item) {
+    return item && item.name && item.name.toLowerCase() === trimmed.toLowerCase();
+  });
+  if (existingIdx !== -1) {
+    selectAdvisorByIndex(existingIdx);
+    showToast("selected advisor " + appState.advisors[existingIdx].name + ".");
+    return true;
+  }
+
+  appState.advisors.push({ name: trimmed, email: "" });
+  appState.selectedAdvisorIndex = appState.advisors.length - 1;
+  const nameInput = document.getElementById("advisor-name-input");
+  if (nameInput) {
+    nameInput.value = trimmed;
+  }
+  saveSettingsToStorage();
+  renderAdvisorPills();
+  renderSettingsAdvisorList();
+  updateEmailPreview();
+  showToast("added advisor " + trimmed + ".");
+  return true;
+}
+
+// remove an advisor by index, update selection, and persist to storage/usb
+function removeAdvisorAtIndex(idx) {
+  if (idx < 0 || idx >= appState.advisors.length) {
+    return;
+  }
+  const removed = appState.advisors.splice(idx, 1)[0];
+  if (appState.selectedAdvisorIndex === idx) {
+    if (appState.advisors.length > 0) {
+      appState.selectedAdvisorIndex = Math.min(idx, appState.advisors.length - 1);
+      const nameInput = document.getElementById("advisor-name-input");
+      if (nameInput) {
+        nameInput.value = appState.advisors[appState.selectedAdvisorIndex].name;
+      }
+    } else {
+      appState.selectedAdvisorIndex = -1;
+      const nameInput = document.getElementById("advisor-name-input");
+      if (nameInput) {
+        nameInput.value = "";
+      }
+    }
+  } else if (appState.selectedAdvisorIndex > idx) {
+    appState.selectedAdvisorIndex = appState.selectedAdvisorIndex - 1;
+  }
+  saveSettingsToStorage();
+  renderAdvisorPills();
+  renderSettingsAdvisorList();
+  updateEmailPreview();
+  let removedName = "";
+  if (removed) {
+    removedName = removed.name;
+  }
+  showToast("removed advisor " + removedName + ".");
+}
+
+function updateAdvisorNameAtIndex(idx, rawName) {
+  const trimmed = String(rawName || "").trim();
+  if (idx < 0 || idx >= appState.advisors.length || trimmed === "") {
+    showToast("enter an advisor name.");
+    return false;
+  }
+
+  const duplicateIdx = appState.advisors.findIndex(function (advisor, advisorIdx) {
+    return advisorIdx !== idx && advisor && advisor.name && advisor.name.toLowerCase() === trimmed.toLowerCase();
+  });
+  if (duplicateIdx !== -1) {
+    showToast("that advisor is already in the list.");
+    return false;
+  }
+
+  appState.advisors[idx].name = trimmed;
+  if (appState.selectedAdvisorIndex === idx) {
+    const nameInput = document.getElementById("advisor-name-input");
+    if (nameInput) {
+      nameInput.value = trimmed;
+    }
+  }
+  saveSettingsToStorage();
+  renderAdvisorPills();
+  renderSettingsAdvisorList();
+  updateEmailPreview();
+  showToast("updated advisor " + trimmed + ".");
+  return true;
+}
+
+// pull the latest advisors.json from my local usb server so changes carry across pcs
+async function syncConfigFromUsbServer() {
+  if (!isLocalUsbServer()) {
+    setUsbSyncStatus("browser mode — changes save locally (use export for advisors.json backup).");
+    return;
+  }
+
+  try {
+    const response = await fetch("/api/config", { cache: "no-store" });
+    if (!response.ok) {
+      return;
+    }
+    const cfg = await response.json();
+    if (applyConfigObject(cfg)) {
+      localStorage.setItem(STORAGE_KEYS.ADVISORS, JSON.stringify(appState.advisors));
+      localStorage.setItem(STORAGE_KEYS.CC_LIST, JSON.stringify(appState.ccContacts));
+      localStorage.setItem(STORAGE_KEYS.SIGNATURE, appState.signature);
+      localStorage.setItem(STORAGE_KEYS.TEMPLATES, JSON.stringify(appState.templates));
+      localStorage.setItem(STORAGE_KEYS.SERVICES, JSON.stringify(appState.services));
+      localStorage.setItem(STORAGE_KEYS.CATEGORIES, JSON.stringify(appState.categories));
+
+      const sigInput = document.getElementById("signature-input");
+      if (sigInput) {
+        sigInput.value = appState.signature;
+      }
+      if (appState.advisors.length > 0 && (appState.selectedAdvisorIndex < 0 || appState.selectedAdvisorIndex >= appState.advisors.length)) {
+        selectAdvisorByIndex(0);
+      } else if (appState.selectedAdvisorIndex >= 0 && appState.selectedAdvisorIndex < appState.advisors.length) {
+        selectAdvisorByIndex(appState.selectedAdvisorIndex);
+      } else {
+        renderAdvisorPills();
+      }
+      renderSettingsAdvisorList();
+      renderTemplateManagement();
+      renderServiceManagement();
+      updateEmailPreview();
+      setUsbSyncStatus("connected — advisors and templates auto-save to advisors.json.");
+    }
+  } catch (err) {
+    setUsbSyncStatus("could not reach local server — using browser storage.");
+  }
+}
+
+// write config changes back to the usb drive when launched via usb launcher
+async function syncConfigToUsbServer() {
+  if (!isLocalUsbServer()) {
+    return;
+  }
+  try {
+    const response = await fetch("/api/config", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json"
+      },
+      body: JSON.stringify(buildConfigPayload())
+    });
+    if (response.ok) {
+      setUsbSyncStatus("saved to usb advisors.json and browser storage.");
+    }
+  } catch (err) {
+    setUsbSyncStatus("usb file write failed — saved in browser storage.");
+  }
+}
+
+// save my advisor list, cc list, and signature to both browser storage and usb config
+function saveSettingsToStorage() {
+  localStorage.setItem(STORAGE_KEYS.ADVISORS, JSON.stringify(appState.advisors));
+  localStorage.setItem(STORAGE_KEYS.CC_LIST, JSON.stringify(appState.ccContacts));
+  localStorage.setItem(STORAGE_KEYS.SIGNATURE, appState.signature);
+  localStorage.setItem(STORAGE_KEYS.TEMPLATES, JSON.stringify(appState.templates));
+  localStorage.setItem(STORAGE_KEYS.SERVICES, JSON.stringify(appState.services));
+  localStorage.setItem(STORAGE_KEYS.CATEGORIES, JSON.stringify(appState.categories));
+  syncConfigToUsbServer();
+}
+
+// update the little status bar at the bottom right
+function showToast(messageText) {
+  const toastEl = document.getElementById("toast-message");
+  if (!toastEl) {
+    return;
+  }
+  toastEl.textContent = messageText;
+}
+
+// build the advisor pills for quick selection
+function renderAdvisorPills() {
+  const container = document.getElementById("advisor-pills");
+  if (!container) {
+    return;
+  }
+  container.innerHTML = "";
+
+  for (let i = 0; i < appState.advisors.length; i++) {
+    const advisor = appState.advisors[i];
+    const pill = document.createElement("div");
+    pill.className = "chip advisor-chip";
+    if (i === appState.selectedAdvisorIndex) {
+      pill.classList.add("active");
+    }
+
+    const nameBtn = document.createElement("button");
+    nameBtn.type = "button";
+    nameBtn.className = "chip-name-btn";
+    nameBtn.textContent = advisor.name;
+    nameBtn.addEventListener("click", function () {
+      selectAdvisorByIndex(i);
+    });
+
+    pill.appendChild(nameBtn);
+    container.appendChild(pill);
+  }
+}
+
+// show my saved advisors inside the settings popup so i can delete or add people
+function renderSettingsAdvisorList() {
+  const listEl = document.getElementById("settings-advisor-list");
+  if (!listEl) {
+    return;
+  }
+  listEl.innerHTML = "";
+
+  for (let i = 0; i < appState.advisors.length; i++) {
+    const advisor = appState.advisors[i];
+    const row = document.createElement("div");
+    row.className = "advisor-row-item";
+
+    const nameInput = document.createElement("input");
+    nameInput.type = "text";
+    nameInput.value = advisor.name;
+    nameInput.setAttribute("aria-label", "advisor name");
+
+    const saveBtn = document.createElement("button");
+    saveBtn.type = "button";
+    saveBtn.className = "btn btn-secondary";
+    saveBtn.textContent = "save";
+    saveBtn.addEventListener("click", function () {
+      updateAdvisorNameAtIndex(i, nameInput.value);
+    });
+
+    const removeBtn = document.createElement("button");
+    removeBtn.type = "button";
+    removeBtn.className = "btn btn-danger";
+    removeBtn.textContent = "remove";
+    removeBtn.addEventListener("click", function () {
+      removeAdvisorAtIndex(i);
+    });
+
+    row.appendChild(nameInput);
+    row.appendChild(saveBtn);
+    row.appendChild(removeBtn);
+    listEl.appendChild(row);
+  }
+}
+
+function renderServiceChips() {
+  const container = document.getElementById("service-chips");
+  const query = (document.getElementById("service-search") || {}).value || "";
+  if (!container) return;
+  container.innerHTML = "";
+  appState.services.filter(function (service) {
+    return service.name.toLowerCase().includes(query.trim().toLowerCase());
+  }).forEach(function (service) {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = "chip service-chip";
+    button.textContent = service.name;
+    button.title = service.category || "service";
+    if (appState.selectedServices.includes(service.name)) button.classList.add("active");
+    button.addEventListener("click", function () {
+      const index = appState.selectedServices.indexOf(service.name);
+      if (index === -1) appState.selectedServices.push(service.name);
+      else appState.selectedServices.splice(index, 1);
+      button.classList.toggle("active", index === -1);
+      updateEmailPreview();
+    });
+    container.appendChild(button);
+  });
+}
+
+function getTemplatesForMode(mode) {
+  const targetMode = mode || appState.mode || "quote";
+  return appState.templates.filter(function (template) {
+    return inferTemplateMode(template) === targetMode;
+  });
+}
+
+// return the active template for the current mode
+function getActiveTemplate() {
+  const modeTemplates = getTemplatesForMode(appState.mode);
+  if (modeTemplates.length === 0) return null;
+  return modeTemplates.find(function (t) { return t.id === appState.activeTemplateId; }) || modeTemplates[0];
+}
+
+// keep the save button label matched to whichever template is currently selected
+function updateSaveTemplateButtonLabel() {
+  const btn = document.getElementById("save-template-btn");
+  if (!btn) return;
+  const active = getActiveTemplate();
+  if (active) {
+    btn.textContent = 'save changes to "' + active.name + '"';
+  } else {
+    btn.textContent = "save current email as template";
+  }
+}
+
+function setActiveModeUi(mode) {
+  appState.mode = mode;
+  const modeButtons = document.querySelectorAll(".mode-btn");
+  for (let i = 0; i < modeButtons.length; i++) {
+    modeButtons[i].classList.toggle("active", modeButtons[i].getAttribute("data-mode") === mode);
+  }
+  const notesLabel = document.getElementById("custom-notes-label");
+  if (notesLabel) {
+    if (mode === "quote") {
+      notesLabel.textContent = "additional service details / quote notes";
+    } else if (mode === "status") {
+      notesLabel.textContent = "status inquiry details (e.g. dropped off this morning)";
+    } else {
+      notesLabel.textContent = "callback reason / message for advisor";
+    }
+  }
+}
+
+function renderTemplateVariationPills() {
+  const container = document.getElementById("template-variation-pills");
+  if (!container) return;
+  const modeTemplates = getTemplatesForMode(appState.mode);
+  if (modeTemplates.length > 0 && !modeTemplates.some(function (t) { return t.id === appState.activeTemplateId; })) {
+    appState.activeTemplateId = modeTemplates[0].id;
+  } else if (modeTemplates.length === 0) {
+    appState.activeTemplateId = "";
+  }
+  container.innerHTML = "";
+  modeTemplates.forEach(function (template) {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = "chip";
+    if (template.id === appState.activeTemplateId) {
+      button.classList.add("active");
+    }
+    button.textContent = template.name;
+    button.addEventListener("click", function () {
+      selectEmailTemplate(template.id);
+    });
+    container.appendChild(button);
+  });
+  updateSaveTemplateButtonLabel();
+}
+
+function renderCategoryOptions() {
+  const list = document.getElementById("category-options");
+  if (!list) return;
+  list.innerHTML = "";
+  appState.categories.forEach(function (category) {
+    const option = document.createElement("option");
+    option.value = category;
+    list.appendChild(option);
+  });
+}
+
+function renderSettingsTemplateList() {
+  const list = document.getElementById("settings-template-list");
+  if (!list) return;
+  const query = (document.getElementById("settings-template-search") || {}).value || "";
+  list.innerHTML = "";
+  appState.templates.filter(function (template) {
+    const modeLabel = formatModeLabel(inferTemplateMode(template));
+    return (template.name + " " + modeLabel + " " + template.subject).toLowerCase().includes(query.trim().toLowerCase());
+  }).forEach(function (template) {
+    const row = document.createElement("div");
+    row.className = "settings-row";
+    const info = document.createElement("span");
+    info.textContent = template.name + " · " + formatModeLabel(inferTemplateMode(template));
+    const actions = document.createElement("div");
+    actions.className = "row-actions";
+    [["use", function () {
+      selectEmailTemplate(template.id);
+      const modal = document.getElementById("settings-modal");
+      if (modal) modal.classList.add("hidden");
+    }], ["edit", function () { openTemplateEditor(template); }], ["delete", function () {
+      if (!window.confirm("Delete template ‘" + template.name + "’?")) return;
+      appState.templates = appState.templates.filter(function (item) { return item.id !== template.id; });
+      if (appState.activeTemplateId === template.id) appState.activeTemplateId = "";
+      saveSettingsToStorage();
+      renderTemplateManagement();
+      updateEmailPreview();
+    }]].forEach(function (action) {
+      const button = document.createElement("button");
+      button.type = "button";
+      if (action[0] === "delete") {
+        button.className = "btn btn-danger btn-small";
+      } else {
+        button.className = "btn btn-secondary btn-small";
+      }
+      button.textContent = action[0];
+      button.addEventListener("click", action[1]);
+      actions.appendChild(button);
+    });
+    row.appendChild(info);
+    row.appendChild(actions);
+    list.appendChild(row);
+  });
+}
+
+function renderSettingsServiceList() {
+  const list = document.getElementById("settings-service-list");
+  if (!list) return;
+  const query = (document.getElementById("settings-service-search") || {}).value || "";
+  list.innerHTML = "";
+  appState.services.filter(function (service) {
+    return (service.name + " " + service.category).toLowerCase().includes(query.trim().toLowerCase());
+  }).forEach(function (service) {
+    const row = document.createElement("div");
+    row.className = "settings-row";
+    const info = document.createElement("span");
+    info.textContent = service.name + " · " + (service.category || "uncategorized");
+    const actions = document.createElement("div");
+    actions.className = "row-actions";
+    const edit = document.createElement("button");
+    edit.type = "button";
+    edit.className = "btn btn-secondary btn-small";
+    edit.textContent = "edit";
+    edit.addEventListener("click", function () {
+      const name = window.prompt("Service or problem name", service.name);
+      if (!name || !name.trim()) return;
+      const previousName = service.name;
+      const category = window.prompt("Category", service.category || "Other");
+      service.name = name.trim();
+      appState.selectedServices = appState.selectedServices.map(function (selected) {
+        if (selected === previousName) {
+          return service.name;
+        }
+        return selected;
+      });
+      if (category && category.trim()) {
+        service.category = category.trim();
+        if (!appState.categories.includes(service.category)) appState.categories.push(service.category);
+      }
+      saveSettingsToStorage();
+      renderServiceManagement();
+      renderTemplateManagement();
+      updateEmailPreview();
+    });
+    const remove = document.createElement("button");
+    remove.type = "button";
+    remove.className = "btn btn-danger btn-small";
+    remove.textContent = "delete";
+    remove.addEventListener("click", function () {
+      if (!window.confirm("Delete ‘" + service.name + "’?")) return;
+      appState.services = appState.services.filter(function (item) { return item !== service; });
+      appState.selectedServices = appState.selectedServices.filter(function (name) { return name !== service.name; });
+      saveSettingsToStorage();
+      renderServiceManagement();
+      renderServiceChips();
+      updateEmailPreview();
+    });
+    actions.appendChild(edit);
+    actions.appendChild(remove);
+    row.appendChild(info);
+    row.appendChild(actions);
+    list.appendChild(row);
+  });
+}
+
+function renderSettingsCategoryList() {
+  const list = document.getElementById("settings-category-list");
+  if (!list) return;
+  list.innerHTML = "";
+  appState.categories.forEach(function (category) {
+    const row = document.createElement("div");
+    row.className = "settings-row";
+    const name = document.createElement("span");
+    name.textContent = category;
+    const actions = document.createElement("div");
+    actions.className = "row-actions";
+    const edit = document.createElement("button");
+    edit.type = "button";
+    edit.className = "btn btn-secondary btn-small";
+    edit.textContent = "edit";
+    edit.addEventListener("click", function () {
+      const replacement = window.prompt("Category name", category);
+      if (!replacement || !replacement.trim() || replacement.trim() === category) return;
+      appState.categories = appState.categories.map(function (item) {
+        if (item === category) {
+          return replacement.trim();
+        }
+        return item;
+      });
+      appState.categories = Array.from(new Set(appState.categories));
+      appState.services.forEach(function (service) { if (service.category === category) service.category = replacement.trim(); });
+      appState.templates.forEach(function (template) { if (template.category === category) template.category = replacement.trim(); });
+      saveSettingsToStorage();
+      renderTemplateManagement();
+      renderServiceManagement();
+    });
+    const remove = document.createElement("button");
+    remove.type = "button";
+    remove.className = "btn btn-danger btn-small";
+    remove.textContent = "delete";
+    remove.addEventListener("click", function () {
+      if (!window.confirm("Delete category ‘" + category + "’? Items in it will become uncategorized.")) return;
+      appState.categories = appState.categories.filter(function (item) { return item !== category; });
+      appState.services.forEach(function (service) { if (service.category === category) service.category = ""; });
+      appState.templates.forEach(function (template) { if (template.category === category) template.category = ""; });
+      saveSettingsToStorage();
+      renderTemplateManagement();
+      renderServiceManagement();
+    });
+    actions.appendChild(edit);
+    actions.appendChild(remove);
+    row.appendChild(name);
+    row.appendChild(actions);
+    list.appendChild(row);
+  });
+}
+
+function renderTemplateManagement() {
+  renderTemplateVariationPills();
+  renderSettingsTemplateList();
+  renderCategoryOptions();
+  renderSettingsCategoryList();
+}
+
+function renderServiceManagement() {
+  renderServiceChips();
+  renderSettingsServiceList();
+}
+
+function openTemplateEditor(template, options) {
+  const modal = document.getElementById("settings-modal");
+  if (modal) modal.classList.remove("hidden");
+  const editor = document.getElementById("template-editor");
+  if (!editor) return;
+  appState.closeModalAfterTemplateSave = Boolean(options && options.closeModalOnSave);
+  appState.editingTemplateId = "";
+  if (template) {
+    appState.editingTemplateId = template.id || "";
+  }
+  const saveAsNewBtn = document.getElementById("save-as-new-template-btn");
+  if (saveAsNewBtn) {
+    saveAsNewBtn.classList.toggle("hidden", appState.editingTemplateId === "");
+  }
+  document.getElementById("template-name-input").value = "";
+  if (template) {
+    document.getElementById("template-name-input").value = template.name || "";
+  }
+  const modeSelect = document.getElementById("template-mode-input");
+  if (modeSelect) {
+    modeSelect.value = appState.mode || "quote";
+    if (template) {
+      modeSelect.value = inferTemplateMode(template);
+    }
+  }
+  document.getElementById("template-subject-input").value = "";
+  document.getElementById("template-body-input").value = "";
+  if (template) {
+    document.getElementById("template-subject-input").value = template.subject || "";
+    document.getElementById("template-body-input").value = template.body || "";
+  }
+  editor.classList.remove("hidden");
+  if (typeof editor.scrollIntoView === "function") {
+    editor.scrollIntoView({ behavior: "smooth", block: "nearest" });
+  }
+  document.getElementById("template-name-input").focus();
+}
+
+function selectEmailTemplate(templateId) {
+  const template = appState.templates.find(function (item) { return item.id === templateId; });
+  if (!template) return;
+  const mode = inferTemplateMode(template);
+  setActiveModeUi(mode);
+  appState.activeTemplateId = templateId;
+  appState.previewEdited = false;
+  renderTemplateVariationPills();
+  updateEmailPreview();
+  showToast("selected template: " + template.name + ".");
+}
+
+function escapeRegExp(text) {
+  return String(text).replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+// swap live call details back into placeholders so advisor and problem never get hardcoded
+function makeReusableTemplateText(value, isSubject) {
+  const custNumEl = document.getElementById("customer-number");
+  const custNameEl = document.getElementById("customer-name");
+  const custPhoneEl = document.getElementById("customer-phone");
+  const custVinEl = document.getElementById("customer-vin");
+  const advisorEl = document.getElementById("advisor-name-input");
+
+  let custNum = "";
+  let custName = "";
+  let custPhone = "";
+  let rawVin = "";
+  if (custNumEl) custNum = custNumEl.value.trim();
+  if (custNameEl) custName = custNameEl.value.trim();
+  if (custPhoneEl) custPhone = custPhoneEl.value.trim();
+  if (custVinEl) rawVin = custVinEl.value.trim();
+  const upperVin = rawVin.toUpperCase();
+  let advisorName = "";
+  if (advisorEl) advisorName = advisorEl.value.trim();
+  const serviceText = getRequestedServicesText();
+  let sigText = "";
+  if (appState.signature) sigText = appState.signature.trim();
+
+  const values = [
+    [custNum, "{{customerNumber}}"],
+    [custName, "{{customerName}}"],
+    [custPhone, "{{customerPhone}}"],
+    [rawVin, "{{vin}}"],
+    [upperVin, "{{vin}}"],
+    [serviceText, "{{serviceDetails}}"],
+    [sigText, "{{signature}}"],
+    ["[Customer Name]", "{{customerName}}"],
+    ["[Phone Number]", "{{customerPhone}}"],
+    ["[VIN]", "{{vin}}"],
+    ["[Service Advisor]", "{{advisorName}}"],
+    ["[problem / requested service]", "{{serviceDetails}}"],
+    ["[details / inquiry]", "{{serviceDetails}}"]
+  ];
+
+  // avoid corrupting normal words when an advisor name is very short
+  if (advisorName.length > 3) {
+    values.push([advisorName, "{{advisorName}}"]);
+  }
+
+  let reusable = String(value || "");
+  values
+    .filter(function (pair) { return pair[0]; })
+    .sort(function (a, b) { return b[0].length - a[0].length; })
+    .forEach(function (pair) {
+      reusable = reusable.split(pair[0]).join(pair[1]);
+    });
+
+  if (advisorName && advisorName.length <= 3) {
+    const shortAdvisorRegex = new RegExp("(^|[^A-Za-z0-9_])" + escapeRegExp(advisorName) + "(?=$|[^A-Za-z0-9_])", "g");
+    reusable = reusable.replace(shortAdvisorRegex, "$1{{advisorName}}");
+  }
+
+  if (isSubject) {
+    reusable = reusable.split("{{customerNumber}} {{customerName}}").join("{{customerAndNumber}}");
+    reusable = reusable.split("{{customerName}}").join("{{customerAndNumber}}");
+    return reusable;
+  }
+
+  // normalize labeled customer/vin/problem lines so edited preview text stays dynamic
+  reusable = reusable
+    .replace(/^([ \t]*Customer\s+Name:[ \t]*).+$/m, "$1{{customerName}}")
+    .replace(/^([ \t]*Customer\s*#:[ \t]*).+$/m, "{{customerNumberLine}}")
+    .replace(/^([ \t]*Phone\s+Number:[ \t]*).+$/m, "$1{{customerPhone}}")
+    .replace(/^([ \t]*VIN:[ \t]*).+$/m, "$1{{vin}}")
+    .replace(/^([ \t]*)(?:Problem\s*\/\s*Service|Customer Concerns):[ \t]*.+$/im, "$1Customer Concerns: {{serviceDetails}}");
+
+  // keep customerNumberLine under Customer Name if the active email didn't have a customer # yet
+  if (reusable.indexOf("{{customerNumberLine}}") === -1 && /^([ \t]*Customer\s+Name:[ \t]*\{\{customerName\}\})$/m.test(reusable)) {
+    reusable = reusable.replace(/^([ \t]*Customer\s+Name:[ \t]*\{\{customerName\}\})$/m, "$1\n{{customerNumberLine}}");
+  }
+
+  const active = getActiveTemplate();
+  if (reusable.indexOf("{{signature}}") === -1 && active && active.body && active.body.indexOf("{{signature}}") !== -1) {
+    reusable = reusable.trimEnd() + "\n\n{{signature}}";
+  }
+
+  return reusable;
+}
+
+// combine whatever service chips i clicked with my custom notes box
+function getRequestedServicesText() {
+  const customNotesInput = document.getElementById("custom-notes");
+  let customText = "";
+  if (customNotesInput) {
+    customText = customNotesInput.value.trim();
+  }
+
+  const combined = [];
+  for (let i = 0; i < appState.selectedServices.length; i++) {
+    combined.push(appState.selectedServices[i]);
+  }
+  if (customText !== "") {
+    combined.push(customText);
+  }
+
+  if (combined.length === 0) {
+    if (appState.mode === "quote") {
+      return "[customer concerns]";
+    }
+    return "[details / inquiry]";
+  }
+
+  return combined.join(", ");
+}
+
+// put together the subject line and email body live as i type
+function updateEmailPreview() {
+  const advisorNameEl = document.getElementById("advisor-name-input");
+  const customerNameEl = document.getElementById("customer-name");
+  const customerPhoneEl = document.getElementById("customer-phone");
+  const customerNumberEl = document.getElementById("customer-number");
+  const customerVinEl = document.getElementById("customer-vin");
+
+  let advisorName = "[Service Advisor]";
+  if (advisorNameEl && advisorNameEl.value.trim() !== "") {
+    advisorName = advisorNameEl.value.trim();
+  }
+
+  let customerName = "[Customer Name]";
+  if (customerNameEl && customerNameEl.value.trim() !== "") {
+    customerName = customerNameEl.value.trim();
+  }
+
+  let phoneNumber = "[Phone Number]";
+  if (customerPhoneEl && customerPhoneEl.value.trim() !== "") {
+    phoneNumber = customerPhoneEl.value.trim();
+  }
+
+  let customerNumber = "";
+  if (customerNumberEl && customerNumberEl.value.trim() !== "") {
+    customerNumber = customerNumberEl.value.trim();
+  }
+
+  let vinValue = "[VIN]";
+  if (customerVinEl && customerVinEl.value.trim() !== "") {
+    vinValue = customerVinEl.value.trim().toUpperCase();
+  }
+
+  const serviceDetails = getRequestedServicesText();
+  let subjectCustomer = customerName;
+  if (customerNumber !== "") {
+    subjectCustomer = customerNumber + " " + customerName;
+  }
+
+  let subjectLine = "";
+  let openingLine = "";
+
+  if (appState.mode === "quote") {
+    subjectLine = "PRICE QUOTE: " + subjectCustomer;
+    openingLine = "Could you please provide a price quote for the request below?";
+  } else if (appState.mode === "status") {
+    subjectLine = "STATUS UPDATE: " + subjectCustomer;
+    openingLine = "Could you please provide a status update for the customer below?";
+  } else {
+    subjectLine = "CALLBACK: " + subjectCustomer;
+    openingLine = "Could you please give the customer below a call back?";
+  }
+
+  const bodyLines = [
+    "Hello " + advisorName + ",",
+    "",
+    openingLine,
+    "",
+    "Customer Name: " + customerName
+  ];
+
+  if (customerNumber !== "") {
+    bodyLines.push("Customer #: " + customerNumber);
+  }
+
+  bodyLines.push("Phone Number: " + phoneNumber);
+  bodyLines.push("VIN: " + vinValue);
+  bodyLines.push("Customer Concerns: " + serviceDetails);
+  if (appState.signature && appState.signature.trim() !== "") {
+    bodyLines.push("");
+    bodyLines.push(appState.signature);
+  }
+
+  const previewSubject = document.getElementById("preview-subject");
+  const previewBody = document.getElementById("preview-body");
+  let previewSubjectValue = subjectLine;
+  let previewBodyValue = bodyLines.join("\n");
+  const modeTemplates = getTemplatesForMode(appState.mode);
+  const activeTemplate = modeTemplates.find(function (template) { return template.id === appState.activeTemplateId; }) || modeTemplates[0] || null;
+  if (activeTemplate && !appState.previewEdited) {
+    appState.activeTemplateId = activeTemplate.id;
+    let signatureTrimmed = "";
+    if (appState.signature) {
+      signatureTrimmed = appState.signature.trim();
+    }
+    const replacements = {
+      customerName: customerName,
+      customerNumber: customerNumber,
+      customerNumberLine: "",
+      customerPhone: phoneNumber,
+      vin: vinValue,
+      advisorName: advisorName,
+      serviceDetails: serviceDetails,
+      customerAndNumber: subjectCustomer,
+      signature: signatureTrimmed
+    };
+    if (customerNumber) {
+      replacements.customerNumberLine = "Customer #: " + customerNumber;
+    }
+    const fill = function (text) {
+      const renderedLines = [];
+      const rawLines = String(text || "").replace(/\r\n/g, "\n").split("\n");
+      for (let i = 0; i < rawLines.length; i++) {
+        const line = rawLines[i];
+        const trimmedLine = line.trim();
+        if (trimmedLine === "{{customerNumberLine}}" && customerNumber === "") {
+          continue;
+        }
+        if (trimmedLine === "{{signature}}" && signatureTrimmed === "") {
+          continue;
+        }
+        const replaced = line.replace(/{{\s*([a-zA-Z]+)\s*}}/g, function (match, key) {
+          if (Object.prototype.hasOwnProperty.call(replacements, key)) {
+            return replacements[key];
+          }
+          return match;
+        });
+        renderedLines.push(replaced);
+      }
+      return renderedLines.join("\n").replace(/\n{3,}/g, "\n\n").trimEnd();
+    };
+    previewSubjectValue = fill(activeTemplate.subject);
+    previewBodyValue = fill(activeTemplate.body);
+  }
+
+  if (previewSubject && !appState.previewEdited) {
+    previewSubject.value = previewSubjectValue;
+  }
+  if (previewBody && !appState.previewEdited) {
+    previewBody.value = previewBodyValue;
+  }
+}
+
+// grab just the last 7 characters of the vin so i can paste it into awp
+function extractLast7Vin(rawVin) {
+  const cleaned = rawVin.replace(/[^a-zA-Z0-9]/g, "").toUpperCase();
+  if (cleaned.length <= 7) {
+    return cleaned;
+  }
+  return cleaned.slice(cleaned.length - 7);
+}
+
+const VIN_TRANSLITERATION = {
+  A: 1, B: 2, C: 3, D: 4, E: 5, F: 6, G: 7, H: 8,
+  J: 1, K: 2, L: 3, M: 4, N: 5, P: 7, R: 9,
+  S: 2, T: 3, U: 4, V: 5, W: 6, X: 7, Y: 8, Z: 9
+};
+const VIN_WEIGHTS = [8, 7, 6, 5, 4, 3, 2, 10, 0, 9, 8, 7, 6, 5, 4, 3, 2];
+const VIN_LOOKALIKE_DIGITS = { B: "8", S: "5", Z: "2", G: "6", D: "0", T: "7", L: "1" };
+const VIN_VDS_SWAPS = { B: "8", 8: "B", S: "5", 5: "S", G: "6", 6: "G", D: "0", 0: "D", Z: "2", 2: "Z", L: "1", 1: "L" };
+const VIN_FIELD_STOP_REGEX = /\b(?:customer|cust\.?|client|account|acct\.?|name|phone|tel|cell|mobile|email|advisor|repair\s+order|tag|plate|mileage|odometer|model|year|status|date|time|service|concern|notes|home|work|primary|fax|ref|invoice)\b|\bro\s*[:#]|\|/i;
+const VIN_EXTENDED_PREFIXES = KNOWN_VIN_PREFIXES.concat(["SUX", "SYM", "SUM", "W8A", "W8S", "W8W", "W8X", "W8Y"]);
+const VIN_PREFIX_FLEX_REGEX = new RegExp(
+  "(?:^|[^A-Za-z0-9])((?:" +
+    VIN_EXTENDED_PREFIXES.map(function (p) {
+      return p.split("").join("[ \\t:\\-]*");
+    }).join("|") +
+  ")[A-Za-z0-9 \\t:\\-.\n]{12,42})",
+  "gi"
+);
+
+function replaceDigitLookalikes(text) {
+  return text.replace(/[BSZGDTL]/g, function (ch) { return VIN_LOOKALIKE_DIGITS[ch]; });
+}
+
+function computeVinCheckDigit(vin17) {
+  const v = String(vin17 || "").toUpperCase();
+  if (!/^[A-HJ-NPR-Z0-9]{17}$/.test(v)) {
+    return "";
+  }
+  let sum = 0;
+  for (let i = 0; i < 17; i++) {
+    const ch = v.charAt(i);
+    let val;
+    if (ch >= "0" && ch <= "9") {
+      val = ch.charCodeAt(0) - 48;
+    } else if (Object.prototype.hasOwnProperty.call(VIN_TRANSLITERATION, ch)) {
+      val = VIN_TRANSLITERATION[ch];
+    } else {
+      return "";
+    }
+    sum += val * VIN_WEIGHTS[i];
+  }
+  const rem = sum % 11;
+  return rem === 10 ? "X" : String(rem);
+}
+
+function isValidVinCheckDigit(vin17) {
+  const v = String(vin17 || "").toUpperCase();
+  if (v.length !== 17) {
+    return false;
+  }
+  const expected = computeVinCheckDigit(v);
+  return expected !== "" && expected === v.charAt(8);
+}
+
+function findLowercaseLIndices(rawAlnum) {
+  const indices = [];
+  let otherLowerCount = 0;
+  for (let i = 0; i < rawAlnum.length; i++) {
+    const ch = rawAlnum.charAt(i);
+    if (ch === "l") {
+      indices.push(i);
+    } else if (ch >= "a" && ch <= "z") {
+      otherLowerCount++;
+    }
+  }
+  if (indices.length > 0 && otherLowerCount <= 1) {
+    return indices;
+  }
+  return [];
+}
+
+// repair ocr lookalikes, but only when the iso 3779 check digit proves the result
+function tryRepairVinByCheckDigit(fixed, lowerLIndices, allowVdsRepair) {
+  const digitSerial = fixed.slice(0, 12) + replaceDigitLookalikes(fixed.slice(12));
+  if (isValidVinCheckDigit(digitSerial)) {
+    return digitSerial;
+  }
+  if (isValidVinCheckDigit(fixed)) {
+    return fixed;
+  }
+
+  // a lowercase l in an uppercase vin is almost always a 1, so later repairs build on that reading first
+  const bases = [];
+  if (Array.isArray(lowerLIndices) && lowerLIndices.length > 0) {
+    const chars = fixed.split("");
+    for (let i = 0; i < lowerLIndices.length; i++) {
+      const idx = lowerLIndices[i];
+      if (idx >= 0 && idx < chars.length) {
+        chars[idx] = "1";
+      }
+    }
+    bases.push(chars.join(""));
+  }
+  bases.push(fixed);
+  const unrepaired = bases[0];
+
+  for (let b = 0; b < bases.length; b++) {
+    // no real vin starts with BMW; it is a misread 3MW
+    bases[b] = bases[b].replace(/^BMW/, "3MW");
+    if (isValidVinCheckDigit(bases[b])) {
+      return bases[b];
+    }
+  }
+
+  // the last 5 characters are always digits. never alter index 11 (plant code), where B is legitimate.
+  const fixCheckDigit = function (vin) {
+    const digit = VIN_LOOKALIKE_DIGITS[vin.charAt(8)];
+    return digit ? vin.slice(0, 8) + digit + vin.slice(9) : vin;
+  };
+  for (let b = 0; b < bases.length; b++) {
+    const serialFixed = bases[b].slice(0, 12) + replaceDigitLookalikes(bases[b].slice(12));
+    const candidates = [serialFixed, fixCheckDigit(serialFixed), fixCheckDigit(bases[b])];
+    for (let c = 0; c < candidates.length; c++) {
+      if (isValidVinCheckDigit(candidates[c])) {
+        return candidates[c];
+      }
+    }
+    bases[b] = candidates[1];
+  }
+
+  // last resort: one lookalike swap in positions 3..7, and only if a single swap fits the check digit
+  if (allowVdsRepair) {
+    const vdsCandidates = [];
+    for (let pos = 3; pos <= 7; pos++) {
+      const swap = VIN_VDS_SWAPS[bases[0].charAt(pos)];
+      if (swap) {
+        const cand = bases[0].slice(0, pos) + swap + bases[0].slice(pos + 1);
+        if (isValidVinCheckDigit(cand)) {
+          vdsCandidates.push(cand);
+        }
+      }
+    }
+    if (vdsCandidates.length === 1) {
+      return vdsCandidates[0];
+    }
+  }
+  return unrepaired;
+}
+
+function scoreVinCandidate(vin, isLabeled) {
+  if (!vin) {
+    return -1;
+  }
+  if (vin.length === 17) {
+    let score = 100;
+    if (isValidVinCheckDigit(vin)) {
+      score += 100;
+    }
+    if (KNOWN_VIN_PREFIXES.indexOf(vin.slice(0, 3)) !== -1) {
+      score += 60;
+    }
+    if (isLabeled) {
+      score += 40;
+    }
+    if (/[A-HJ-NPR-TV-Y1-9]/.test(vin.charAt(9))) {
+      score += 15;
+    }
+    if (/^[0-9]{5}$/.test(vin.slice(12, 17))) {
+      score += 10;
+    }
+    return score;
+  }
+
+  if (isLabeled && vin.length >= 7 && vin.length < 17) {
+    let score = 25;
+    if (vin.length === 7 && /^[0-9]{5}$/.test(vin.slice(2))) {
+      score += 10;
+    }
+    return score;
+  }
+  return -1;
+}
+
+// clean up a vin candidate and fix common ocr lookalikes (O/Q -> 0, I -> 1, SUX -> 5UX, W8A -> WBA)
+function normalizeVinCandidate(rawToken, allowShort, options) {
+  if (!rawToken) {
+    return "";
+  }
+
+  const rawAlnum = String(rawToken).replace(/[^a-zA-Z0-9]/g, "");
+  if (rawAlnum.length === 0) {
+    return "";
+  }
+
+  const compact = rawAlnum.toUpperCase();
+  const rawDigitMatches = compact.match(/[0-9]/g);
+  const rawDigitCount = rawDigitMatches ? rawDigitMatches.length : 0;
+  const isKnownPrefixLike = KNOWN_VIN_PREFIXES.indexOf(compact.slice(0, 3)) !== -1
+    || /^S(?:UX|YM|UM)/.test(compact)
+    || /^W8[ABSWXY]/.test(compact);
+
+  // iso 3779 vins never use I, O, or Q, so map those ocr mistakes back to digits when digits or known prefixes exist
+  let fixed = compact;
+  if (rawDigitCount >= 1 || isKnownPrefixLike) {
+    fixed = compact.replace(/[OQ]/g, "0").replace(/I/g, "1");
+  }
+
+  // fix common bmw/mini/rr prefix ocr confusions at positions 0..2
+  if (fixed.length === 17) {
+    if (/^S(?:UX|YM|UM)/.test(fixed)) {
+      fixed = "5" + fixed.slice(1);
+    } else if (/^W8[ABSWXY]/.test(fixed)) {
+      fixed = "WB" + fixed.slice(2);
+    }
+  }
+
+  const fixedDigitMatches = fixed.match(/[0-9]/g);
+  const fixedDigitCount = fixedDigitMatches ? fixedDigitMatches.length : 0;
+
+  if (fixed.length === 17) {
+    if (/^[A-HJ-NPR-Z0-9]{17}$/.test(fixed) && rawDigitCount >= 1 && fixedDigitCount >= 3 && !/^\d{17}$/.test(fixed)) {
+      const allowVdsRepair = Boolean(options && options.fromOcr)
+        && (Boolean(options.isLabeled) || KNOWN_VIN_PREFIXES.indexOf(fixed.slice(0, 3)) !== -1);
+      return tryRepairVinByCheckDigit(fixed, findLowercaseLIndices(rawAlnum), allowVdsRepair);
+    }
+    return "";
+  }
+
+  if (allowShort && fixed.length >= 7 && fixed.length < 17) {
+    // an awp last 7 always ends in 5 digits
+    if (fixed.length === 7 && fixedDigitCount >= 3 && /^[0-9]{5}$/.test(replaceDigitLookalikes(fixed.slice(2)))) {
+      fixed = fixed.slice(0, 2) + replaceDigitLookalikes(fixed.slice(2));
+    }
+    if (/^[A-HJ-NPR-Z0-9]{7,16}$/.test(fixed) && rawDigitCount >= 2 && fixedDigitCount >= 3) {
+      return fixed;
+    }
+  }
+
+  return "";
+}
+
+function sliceSpanForExactAlnumCount(spanText, count) {
+  let seen = 0;
+  for (let i = 0; i < spanText.length; i++) {
+    if (/[A-Za-z0-9]/.test(spanText.charAt(i))) {
+      seen++;
+      if (seen === count) {
+        return spanText.slice(0, i + 1);
+      }
+    }
+  }
+  return spanText;
+}
+
+function truncateAtVinStopToken(slice) {
+  const stopMatch = slice.match(VIN_FIELD_STOP_REGEX);
+  if (stopMatch && typeof stopMatch.index === "number") {
+    return slice.slice(0, stopMatch.index);
+  }
+  return slice;
+}
+
+function extractRawChunks(text) {
+  const chunks = [];
+  const regex = /[A-Za-z0-9]+/g;
+  let match = regex.exec(text);
+  while (match !== null) {
+    chunks.push({
+      text: match[0],
+      start: match.index,
+      end: match.index + match[0].length
+    });
+    match = regex.exec(text);
+  }
+  return chunks;
+}
+
+// extract a bmw, mini, rolls-royce, or general 17-char (or labeled 7-char) vin from messy ocr/pasted text
+function extractAndCleanVin(rawText) {
+  const result = {
+    vin: "",
+    score: -1,
+    matchedTokens: []
+  };
+  if (!rawText || rawText.trim() === "") {
+    return result;
+  }
+
+  const text = String(rawText);
+  const candidates = [];
+  const seenSpans = {};
+
+  function addCandidate(rawSpan, cleanedVin, isLabeled, isMessyUnlabeled) {
+    if (!cleanedVin) {
+      return;
+    }
+    const hasKnownPrefix = KNOWN_VIN_PREFIXES.indexOf(cleanedVin.slice(0, 3)) !== -1;
+    if (isMessyUnlabeled && !isValidVinCheckDigit(cleanedVin) && !hasKnownPrefix) {
+      return;
+    }
+    if (!isLabeled && cleanedVin.length === 17 && !hasKnownPrefix) {
+      const rawSpanText = String(rawSpan || "");
+      const serialDigits = cleanedVin.slice(12, 17).match(/[0-9]/g) || [];
+      if (
+        VIN_FIELD_STOP_REGEX.test(rawSpanText) ||
+        PHONE_EXTRACT_REGEX.test(rawSpanText) ||
+        !/[A-HJ-NPR-TV-Y1-9]/.test(cleanedVin.charAt(9)) ||
+        serialDigits.length < 4
+      ) {
+        return;
+      }
+    }
+    const score = scoreVinCandidate(cleanedVin, isLabeled);
+    if (score < 0) {
+      return;
+    }
+    const trimmedSpan = String(rawSpan || "").trim();
+    if (trimmedSpan && !Object.prototype.hasOwnProperty.call(seenSpans, trimmedSpan)) {
+      seenSpans[trimmedSpan] = true;
+      result.matchedTokens.push(trimmedSpan);
+    }
+    candidates.push({ vin: cleanedVin, score: score, rawSpan: trimmedSpan });
+  }
+
+  // Pass 1: explicitly labeled VIN (tolerates stray spaces, colons, dots, and up to 2 line wraps)
+  const labeledRegex = /\b(?:v[ \t.]*[i1l][ \t.]*n\.?|vehicle[ \t]+id(?:entification)?(?:[ \t]*(?:no\.?|num\.?|number|#))?|chassis(?:[ \t]*(?:no\.?|#))?)(?:[ \t]*(?:no\.?|num\.?|number|#))?(?:[ \t]*\(?last[ \t]*7(?:[ \t]*digits)?\)?)?(?:[ \t:;#=\-\u2013\u2014•]*\r?\n?){1,2}[ \t:;#=\-\u2013\u2014•]*(?:\|[ \t:;#=-]*)?/gi;
+  let labeledMatch = labeledRegex.exec(text);
+  while (labeledMatch !== null) {
+    const startIdx = labeledMatch.index + labeledMatch[0].length;
+    const rawWindow = text.slice(startIdx, startIdx + 70);
+    const boundedWindow = truncateAtVinStopToken(rawWindow);
+    const chunks = extractRawChunks(boundedWindow);
+    let found17ForLabel = false;
+    // "Vincent 48291" is a name, not a vin label glued to its value
+    const isInsideWord = /[A-Za-z]$/.test(labeledMatch[0]) && /^[A-Za-z]/.test(rawWindow);
+
+    for (let s = 0; s < chunks.length && s <= 2; s++) {
+      let compact = "";
+      let newlineCount = 0;
+      for (let e = s; e < chunks.length; e++) {
+        if (e > s) {
+          const between = boundedWindow.slice(chunks[e - 1].end, chunks[e].start);
+          if (/[^ \t:\-.\r\n]/.test(between)) {
+            break;
+          }
+          newlineCount += (between.match(/\n/g) || []).length;
+          if (newlineCount > 2) {
+            break;
+          }
+        }
+        compact += chunks[e].text;
+        if (compact.length >= 17) {
+          const spanText = boundedWindow.slice(chunks[s].start, chunks[e].end);
+          const trimmedTo17 = sliceSpanForExactAlnumCount(spanText, 17);
+          const clean17 = normalizeVinCandidate(trimmedTo17, false, { fromOcr: true, isLabeled: true });
+          if (clean17 !== "") {
+            addCandidate(trimmedTo17, clean17, true, false);
+            found17ForLabel = true;
+          }
+          break;
+        }
+      }
+      if (found17ForLabel) {
+        break;
+      }
+    }
+
+    if (!found17ForLabel && !isInsideWord && chunks.length > 0) {
+      let shortSpan = chunks[0].text;
+      if (chunks[0].text.length < 7 && chunks.length > 1) {
+        const between01 = boundedWindow.slice(chunks[0].end, chunks[1].start);
+        if (!/[^ \t:\-.]/.test(between01) && (chunks[0].text + chunks[1].text).length <= 16) {
+          shortSpan = boundedWindow.slice(chunks[0].start, chunks[1].end);
+        }
+      }
+      const cleanShort = normalizeVinCandidate(shortSpan, true);
+      if (cleanShort !== "") {
+        addCandidate(shortSpan, cleanShort, true, false);
+      }
+    }
+
+    labeledMatch = labeledRegex.exec(text);
+  }
+
+  // awp screens label the short vin as "Last 7" or "AWP" instead of "VIN"
+  const last7Regex = /\b(last[ \t]*(?:7|seven)(?:[ \t]*(?:digits|of|vin))*|awp(?:[ \t]*(?:#|no\.?|vin|last[ \t]*7))*)[ \t:;#=-]*\n?[ \t:;#=-]*(?:\|[ \t:;#=-]*)?([A-Za-z0-9]{7}|[A-Za-z0-9]{1,6}[ \t-]+[A-Za-z0-9]{1,6})(?![A-Za-z0-9])/gi;
+  let last7Match = last7Regex.exec(text);
+  while (last7Match !== null) {
+    const last7 = normalizeVinCandidate(last7Match[2], true);
+    const isAllDigits = /^[0-9]+$/.test(last7);
+    if (/^[A-Z0-9]{2}[0-9]{5}$/.test(last7) && (!isAllDigits || /last/i.test(last7Match[1]))) {
+      addCandidate(last7Match[2], last7, true, false);
+    }
+    last7Match = last7Regex.exec(text);
+  }
+
+  // Pass 2: resilient scan anchored on known BMW/MINI/RR prefixes (handles spaces, colons, or line breaks)
+  VIN_PREFIX_FLEX_REGEX.lastIndex = 0;
+  let prefixMatch = VIN_PREFIX_FLEX_REGEX.exec(text);
+  while (prefixMatch !== null) {
+    const rawSpan = truncateAtVinStopToken(prefixMatch[1]);
+    const compactSpan = rawSpan.replace(/[^A-Za-z0-9]/g, "");
+    if (compactSpan.length >= 17) {
+      const trimmedSpan = sliceSpanForExactAlnumCount(rawSpan, 17);
+      const newlineCount = (trimmedSpan.match(/\n/g) || []).length;
+      if (newlineCount <= 2) {
+        const cleanedPrefixVin = normalizeVinCandidate(trimmedSpan, false, { fromOcr: true });
+        if (cleanedPrefixVin !== "" && KNOWN_VIN_PREFIXES.indexOf(cleanedPrefixVin.slice(0, 3)) !== -1) {
+          addCandidate(trimmedSpan, cleanedPrefixVin, false, false);
+        }
+      }
+    }
+    prefixMatch = VIN_PREFIX_FLEX_REGEX.exec(text);
+  }
+
+  // Pass 3: contiguous standalone 17-character alphanumeric tokens
+  const tokenRegex = /\b([A-Za-z0-9]{17})\b/g;
+  let tokenMatch = tokenRegex.exec(text);
+  while (tokenMatch !== null) {
+    const rawToken = tokenMatch[1];
+    const cleaned = normalizeVinCandidate(rawToken, false, { fromOcr: true });
+    if (cleaned !== "") {
+      addCandidate(rawToken, cleaned, false, false);
+    }
+    tokenMatch = tokenRegex.exec(text);
+  }
+
+  // Pass 4: unlabeled messy/spaced/colon-broken generic 17-char VINs (must pass check digit or known WMI)
+  const lines = text.split("\n");
+  for (let i = 0; i < lines.length; i++) {
+    const windows = [lines[i]];
+    if (i + 1 < lines.length) {
+      windows.push(lines[i] + "\n" + lines[i + 1]);
+    }
+    for (let w = 0; w < windows.length; w++) {
+      const winText = windows[w];
+      const chunks = extractRawChunks(winText);
+      for (let s = 0; s < chunks.length; s++) {
+        let compact = "";
+        for (let e = s; e < chunks.length; e++) {
+          if ((e - s + 1) > 6 || VIN_FIELD_STOP_REGEX.test(chunks[e].text) || /^(?=.*[a-z])[A-Za-z]{4,}$/.test(chunks[e].text)) {
+            break;
+          }
+          if (e > s) {
+            const between = winText.slice(chunks[e - 1].end, chunks[e].start);
+            if (!/^[ \t:\-.\n]+$/.test(between) || between.length > 5) {
+              break;
+            }
+          }
+          compact += chunks[e].text;
+          if (compact.length === 17) {
+            const spanText = winText.slice(chunks[s].start, chunks[e].end);
+            const cleaned = normalizeVinCandidate(spanText, false, { fromOcr: true });
+            if (cleaned !== "") {
+              addCandidate(spanText, cleaned, false, true);
+            }
+            break;
+          }
+          if (compact.length > 17) {
+            break;
+          }
+        }
+      }
+    }
+  }
+
+  if (candidates.length === 0) {
+    return result;
+  }
+
+  candidates.sort(function (a, b) {
+    return b.score - a.score;
+  });
+  result.vin = candidates[0].vin;
+  result.score = candidates[0].score;
+  return result;
+}
+
+// normalize a variable-length customer # token (2-7 digits, preserves internal dashes, strips #, brackets, spaces, stray colons)
+function cleanCustomerNumberToken(rawToken, allowOcrDigitFixes) {
+  if (!rawToken) {
+    return "";
+  }
+
+  let cleaned = String(rawToken)
+    .replace(/[#\s()[\],.:]+/g, "")
+    .replace(/[\u2010-\u2015\u2212]+/g, "-")
+    .replace(/-+/g, "-")
+    .replace(/^-+|-+$/g, "");
+
+  if (allowOcrDigitFixes) {
+    const rawDigits = cleaned.match(/[0-9]/g);
+    if (rawDigits && rawDigits.length >= 2 && /^[0-9OoQqIil|\-]+$/.test(cleaned)) {
+      cleaned = cleaned.replace(/[OoQq]/g, "0").replace(/[Iil|]/g, "1");
+    }
+  }
+
+  if (!/^[0-9]+(?:-[0-9]+)*$/.test(cleaned)) {
+    return "";
+  }
+
+  const digitsOnly = cleaned.replace(/\D/g, "");
+  if (digitsOnly.length < 2 || digitsOnly.length > 7) {
+    return "";
+  }
+
+  return cleaned;
+}
+
+// verify a candidate customer # isn't a standalone 4-digit car model year unless explicitly wrapped or labeled
+function isAcceptableCustomerNumber(rawWithWrapper, explicitContext) {
+  const hasMarker = /[#(\[\]]/.test(String(rawWithWrapper));
+  const cleaned = cleanCustomerNumberToken(rawWithWrapper, Boolean(explicitContext || hasMarker));
+  if (cleaned === "") {
+    return false;
+  }
+
+  if (!explicitContext && !hasMarker && /^\d{4}$/.test(cleaned)) {
+    const yearNum = parseInt(cleaned, 10);
+    if (yearNum >= 1990 && yearNum <= 2035) {
+      return false;
+    }
+  }
+
+  return true;
+}
+
+// reject vehicle labels, street addresses, and crm column headers mistaken for a customer name
+function isNonCustomerNameText(text, options) {
+  const value = String(text || "").trim();
+  if (NON_NAME_WORD_REGEX.test(value)) {
+    return true;
+  }
+  if (options && options.isLabeled) {
+    return false;
+  }
+  return FIELD_LABEL_WORD_REGEX.test(value)
+    || VEHICLE_PHRASE_REGEX.test(value)
+    || AMBIGUOUS_SINGLE_WORD_REGEX.test(value)
+    || TRAILING_STREET_WORD_REGEX.test(value);
+}
+
+// spot street, unit, and postal code lines so a house number is never read as a customer #
+function isAddressText(text) {
+  const value = String(text || "");
+  return CITY_PROVINCE_REGEX.test(value)
+    || UNIT_OR_POSTAL_REGEX.test(value)
+    || NUMBERED_STREET_REGEX.test(value)
+    || (FULL_STREET_WORD_REGEX.test(value) && /\d/.test(value));
+}
+
+// capitalize each part of hyphenated and apostrophe names (MARY-ANNE -> Mary-Anne, O'CONNOR -> O'Connor)
+function titleCaseNameWord(word) {
+  return word.toLowerCase().replace(/(^|[-'.])([a-z])(?=([a-z]?))/g, function (match, lead, letter, next) {
+    return lead === "'" && next === "" ? match : lead + letter.toUpperCase();
+  });
+}
+
+// clean up all-caps names from tekion (e.g. SMITH, JOHN M -> John M Smith)
+function normalizeCustomerName(rawName) {
+  let cleaned = rawName.replace(/[\u2018\u2019`]/g, "'").replace(/\s+/g, " ").trim();
+  // remove trailing punctuation and brackets left after stripping customer #
+  cleaned = cleaned.replace(/[\s\-–—,#(\[\]:]+$/g, "").replace(/^[\s\-–—,#)\]\]:]+/g, "").trim();
+  if (cleaned === "") {
+    return "";
+  }
+
+  // handle "LAST, FIRST MIDDLE" format
+  const commaParts = cleaned.split(",");
+  if (commaParts.length >= 2) {
+    const lastPart = commaParts[0].trim();
+    const firstPart = commaParts.slice(1).join(" ").trim();
+    if (firstPart !== "" && lastPart !== "") {
+      cleaned = firstPart + " " + lastPart;
+    }
+  }
+
+  // convert pure uppercase or pure lowercase names to title case
+  const isAllUpper = cleaned === cleaned.toUpperCase();
+  const isAllLower = cleaned === cleaned.toLowerCase();
+  if (isAllUpper || isAllLower) {
+    const words = cleaned.split(" ");
+    const titled = [];
+    for (let i = 0; i < words.length; i++) {
+      const word = words[i];
+      if (word.length > 0) {
+        titled.push(titleCaseNameWord(word));
+      }
+    }
+    return titled.join(" ");
+  }
+
+  return cleaned;
+}
+
+// separate a variable-length customer number (with optional dashes, brackets, colons, spaces, or #) attached to the customer's name
+function splitNameAndCustomerNumber(rawInput, options) {
+  const result = {
+    name: "",
+    customerNumber: ""
+  };
+  if (!rawInput || rawInput.trim() === "") {
+    return result;
+  }
+
+  const text = rawInput.replace(/\s+/g, " ").trim();
+  const markedTokenSource = "(?:\\([^()]+\\)|\\[[^\\[\\]]+\\]|#[ \\t]*[0-9OoQqIil|]+(?:[ \\t:\\-\\u2010-\\u2015\\u2212]+[0-9OoQqIil|]+)*)";
+  const plainTokenSource = "\\d+(?:[ \\t:\\-\\u2010-\\u2015\\u2212]+\\d+|\\-\\d+)*";
+  const tokenSource = "(?:" + markedTokenSource + "|" + plainTokenSource + ")";
+
+  const splitInto = function (candidateName, rawNum) {
+    if (!/[A-Za-z]{2}/.test(candidateName) || /\d/.test(candidateName)) {
+      return false;
+    }
+    if (isNonCustomerNameText(candidateName, options) || !isAcceptableCustomerNumber(rawNum, false)) {
+      return false;
+    }
+    result.name = normalizeCustomerName(candidateName);
+    result.customerNumber = cleanCustomerNumberToken(rawNum, /[#(\[\]]/.test(rawNum));
+    return true;
+  };
+
+  // case 1: trailing customer # (e.g. "John Smith (4829)", "Jane Doe : : [48-2910]", "SMITH, JOHN - 12345678").
+  // a bare number must be separated from the name, so a short vin like "DF12345" stays whole.
+  const trailingMatch = text.match(new RegExp("^(.*?[A-Za-z]\\.?)(?:[,\\s:\\-\\u2013\\u2014]*(" + markedTokenSource + ")|[,\\s:\\-\\u2013\\u2014]+(" + plainTokenSource + "))$"));
+  if (trailingMatch && splitInto(trailingMatch[1], trailingMatch[2] || trailingMatch[3])) {
+    return result;
+  }
+
+  // case 2: leading customer # (e.g. "#9821 Alex Brown", "(48291O) John Smith", "[48-2910] : - Jane Doe")
+  const leadingMatch = text.match(new RegExp("^(" + tokenSource + ")[,\\s:\\-\\u2013\\u2014]+([A-Za-z][A-Za-z\\s.,'-]+)$"));
+  if (leadingMatch && splitInto(leadingMatch[2], leadingMatch[1])) {
+    return result;
+  }
+
+  // case 3: inline "Name [482910] | Active" with extra ocr columns/labels afterward; never match unclosed brackets
+  const inlineMatch = text.match(new RegExp("^([A-Za-z][A-Za-z\\s.,'-]{1,40}?)(?:[,\\s:\\-\\u2013\\u2014]+|(?=[#(\\[]))(" + tokenSource + ")(?=$|[\\s|;,:])"));
+  if (inlineMatch && splitInto(inlineMatch[1], inlineMatch[2])) {
+    return result;
+  }
+
+  // a digit inside the name means ocr misread it, so leave it for a cleaner pass
+  if (/[A-Za-z]{2}/.test(text) && !/\d/.test(text)) {
+    result.name = normalizeCustomerName(text);
+  }
+  return result;
+}
+
+// format raw, dashed, dotted, or bracketed phone numbers into XXX-XXX-XXXX
+function formatPhoneNumber(rawPhone) {
+  if (!rawPhone) {
+    return "";
+  }
+  let digits = rawPhone.replace(/\D/g, "");
+  if (digits.length === 11 && digits.charAt(0) === "1") {
+    digits = digits.slice(1);
+  }
+  if (digits.length === 10 && digits.charAt(0) >= "2") {
+    return digits.slice(0, 3) + "-" + digits.slice(3, 6) + "-" + digits.slice(6);
+  }
+  return "";
+}
+
+// north american area codes and exchanges both start with 2-9
+function formatValidPhone(digitsText) {
+  const formatted = formatPhoneNumber(digitsText);
+  return /^[2-9]\d{2}-[2-9]/.test(formatted) ? formatted : "";
+}
+
+// read the phone right after a label, tolerating ocr lookalikes and stray spaces inside digit groups
+function readLabeledPhone(text, start, pipeIsDigit) {
+  let digits = "";
+  let realDigitCount = 0;
+  let firstIdx = -1;
+  for (let i = start; i < text.length && i < start + 44; i++) {
+    const ch = text.charAt(i);
+    let digit = "";
+    if (ch >= "0" && ch <= "9") {
+      digit = ch;
+      realDigitCount++;
+    } else if (Object.prototype.hasOwnProperty.call(PHONE_OCR_DIGITS, ch)) {
+      digit = PHONE_OCR_DIGITS[ch];
+    } else if (ch === "|" && pipeIsDigit && digits.length > 0 && digits.length < 9) {
+      digit = "1";
+    } else if (ch === "\n" ? !/^1?(?:\d{3}|\d{6})$/.test(digits) : !/[ \t.:+()[\]\/-]/.test(ch)) {
+      return null;
+    }
+    if (digit === "") {
+      continue;
+    }
+    if (firstIdx === -1) {
+      firstIdx = i;
+    }
+    digits += digit;
+    if (digits.length === (digits.charAt(0) === "1" ? 11 : 10)) {
+      const formatted = formatValidPhone(digits);
+      if (formatted === "" || realDigitCount < 7 || /\d/.test(text.charAt(i + 1))) {
+        return null;
+      }
+      return { formatted: formatted, rawToken: text.slice(firstIdx, i + 1) };
+    }
+  }
+  return null;
+}
+
+// find the customer's phone. a labeled phone always beats loose numbers such as the dealership's own line.
+function extractPhoneFromText(rawText, vinTokens) {
+  const text = String(rawText || "");
+  const candidates = [];
+  const addCandidate = function (phone, index, isLabeled) {
+    const lineStart = text.lastIndexOf("\n", index - 1) + 1;
+    const lineEnd = text.indexOf("\n", index);
+    const line = text.slice(lineStart, lineEnd === -1 ? text.length : lineEnd);
+    let score = isLabeled ? 100 : 40;
+    if (DEALERSHIP_LINE_REGEX.test(line)) {
+      score -= 30;
+    }
+    candidates.push({ formatted: phone.formatted, rawToken: phone.rawToken, isLabeled: isLabeled, score: score });
+  };
+
+  PHONE_LABEL_REGEX.lastIndex = 0;
+  let labelMatch = PHONE_LABEL_REGEX.exec(text);
+  while (labelMatch !== null) {
+    const start = labelMatch.index + labelMatch[0].length;
+    let phone = readLabeledPhone(text, start, false) || readLabeledPhone(text, start, true);
+    if (!phone && !/^(?:home|work|primary|contact)$/i.test(labelMatch[1])) {
+      const strictMatch = text.slice(start).split(/[|\n]/)[0].match(PHONE_EXTRACT_REGEX);
+      const formatted = strictMatch ? formatValidPhone(strictMatch[1]) : "";
+      if (formatted !== "") {
+        phone = { formatted: formatted, rawToken: strictMatch[1] };
+      }
+    }
+    if (phone) {
+      addCandidate(phone, labelMatch.index, true);
+    }
+    labelMatch = PHONE_LABEL_REGEX.exec(text);
+  }
+
+  // blank out vins and reference numbers (same length, so positions still line up) before trusting unlabeled digits
+  const blank = function (match) { return match.replace(/[^\n]/g, " "); };
+  let loose = text.replace(/\b[A-HJ-NPR-Z0-9]{17}\b/gi, blank).replace(NON_PHONE_ID_REGEX, blank);
+  (vinTokens || []).forEach(function (token) {
+    loose = loose.split(token).join(blank(token));
+  });
+  const looseRegex = new RegExp(PHONE_EXTRACT_REGEX.source, "g");
+  let looseMatch = looseRegex.exec(loose);
+  while (looseMatch !== null) {
+    const formatted = formatValidPhone(looseMatch[1]);
+    const isTimestamp = /^20[0-3]\d(?:0[1-9]|1[0-2])(?:0[1-9]|[12]\d|3[01])\d{2}$/.test(looseMatch[1]);
+    if (formatted !== "" && !isTimestamp) {
+      addCandidate({ formatted: formatted, rawToken: looseMatch[1] }, looseMatch.index + looseMatch[0].length - 1, false);
+    }
+    looseMatch = looseRegex.exec(loose);
+  }
+
+  if (candidates.length === 0) {
+    return null;
+  }
+  const best = candidates.reduce(function (top, candidate) {
+    return candidate.score > top.score ? candidate : top;
+  });
+  return {
+    formatted: best.formatted,
+    rawToken: best.rawToken,
+    isLabeled: best.isLabeled,
+    allTokens: candidates.map(function (candidate) { return candidate.rawToken; })
+  };
+}
+
+// strip leading 2-letter avatar circle initials like "(CF) Coni Farrell" or "SR Saied Rakhshandeh"
+function stripLeadingAvatarInitials(text) {
+  if (!text) {
+    return "";
+  }
+  return String(text).replace(/^[([{\s]*[A-Z]{2}[)\]}\s]+(?=[A-Z][a-z].*\s+[A-Z][a-z])/, "").trim();
+}
+
+// clean ocr icon artifacts from an unlabeled tekion name candidate and validate a full name
+function extractCleanPersonNameCandidate(rawSegment) {
+  if (!rawSegment || /[A-Za-z0-9]@[A-Za-z0-9]/.test(rawSegment) || /\b(?:19|20)\d{2}\b/.test(rawSegment) || /[A-Za-z]\d+[A-Za-z]/.test(rawSegment) || isAddressText(rawSegment) || isNonCustomerNameText(rawSegment)) {
+    return "";
+  }
+
+  const lastFirst = String(rawSegment).match(/^[^A-Za-z]*([A-Za-z][A-Za-z' -]+),\s*([A-Za-z][A-Za-z' .-]+)$/);
+  const ordered = lastFirst ? lastFirst[2] + " " + lastFirst[1] : String(rawSegment);
+  const tokens = ordered.trim().split(/\s+/);
+  while (tokens.length > 2 && !/^(?:[A-Za-z][a-z][A-Za-z'.-]+|[A-Z][a-z])$/.test(tokens[0])) {
+    tokens.shift();
+  }
+  while (tokens.length > 2) {
+    const lastTok = tokens[tokens.length - 1];
+    if (/[^A-Za-z'.-]/.test(lastTok) || /^[A-Za-z]$/.test(lastTok) || /^[A-Z]{2}$/.test(lastTok)) {
+      tokens.pop();
+    } else {
+      break;
+    }
+  }
+
+  const cleanedTokens = [];
+  for (let i = 0; i < tokens.length; i++) {
+    const t = tokens[i].replace(/^[^A-Za-z]+/, "").replace(/[^A-Za-z'.-]+$/, "");
+    if (t !== "") {
+      cleanedTokens.push(t);
+    }
+  }
+
+  const cand = cleanedTokens.join(" ").trim();
+  if (cand === "" || /\d|@|\//.test(cand) || isNonCustomerNameText(cand)) {
+    return "";
+  }
+
+  const words = cand.split(/\s+/);
+  if (words.length < 2 || words.length > 6) {
+    return "";
+  }
+
+  let longWordCount = 0;
+  let capCount = 0;
+  const fixedWords = [];
+  for (let i = 0; i < words.length; i++) {
+    const w = words[i];
+    if (/^[a-z]$/.test(w)) {
+      return "";
+    }
+    if (/^(?:de|van|von|la|le|da|del)$/i.test(w)) {
+      fixedWords.push(w.toLowerCase());
+    } else if (/^[A-Za-z][A-Za-z'.-]{1,}$/.test(w)) {
+      longWordCount++;
+      if (/^[A-Z]/.test(w)) {
+        capCount++;
+        fixedWords.push(w);
+      } else {
+        fixedWords.push(w.charAt(0).toUpperCase() + w.slice(1));
+      }
+    } else if (/^[A-Z]\.?$/.test(w)) {
+      fixedWords.push(w);
+    } else {
+      return "";
+    }
+  }
+
+  if (longWordCount < 2 || capCount < 1) {
+    return "";
+  }
+
+  return normalizeCustomerName(fixedWords.join(" "));
+}
+
+// strip non-customer tokens (emails, vins, phones, RO#, Tag#, stock codes, mileage, dates) before matching name or customer #
+function scrubNonCustomerText(rawText, matchedVinTokens) {
+  let scrubbed = String(rawText || "")
+    .replace(/\S+@\S+\.\S+/g, " ")
+    .replace(/\b[A-HJ-NPR-Z0-9]{17}\b/gi, " ")
+    .replace(PHONE_SCRUB_REGEX, "$1 ")
+    .replace(/\bRO(?:[ \t:;#=\-\u2013\u2014]|\r?\n(?=[\s:;#=\-\u2013\u2014]*\d))*[ \t:;#=\-\u2013\u2014]*(?:\|[ \t]*)?\d[\d\-]*/gi, " ")
+    .replace(/\bRepair\s+Order(?:[ \t:;#=\-\u2013\u2014]|\r?\n(?=[\s:;#=\-\u2013\u2014]*\d))*[ \t:;#=\-\u2013\u2014]*(?:\|[ \t]*)?\d[\d\-]*/gi, " ")
+    .replace(/\bTag(?:[ \t:;#=\-\u2013\u2014]|\r?\n(?=[\s:;#=\-\u2013\u2014]*\d))*[ \t:;#=\-\u2013\u2014]*(?:\|[ \t]*)?\d[\d\-]*/gi, " ")
+    .replace(/\bStock(?:\s*(?:no\.?|num\.?|number|#))?[ \t:;#=\-\u2013\u2014|]+[A-Za-z0-9\-]*\d[A-Za-z0-9\-]*/gi, " ")
+    .replace(/\b(?=[A-Z0-9]?[A-Z])[A-HJ-NPR-Z0-9]{2}\d{5}\b/gi, " ")
+    .replace(/\b[A-Z]{1,4}[-\u2013\u2014]\d{3,8}\b/g, " ")
+    .replace(/\b\d{1,3}(?:,\d{3})+\s*(?:km|mi|miles)?\b/gi, " ")
+    .replace(/\b\d+\s*(?:km|mi|miles)\b/gi, " ")
+    .replace(/\b(?:Mon|Tue|Wed|Thu|Fri|Sat|Sun)\b[^\r\n|]*/gi, " ")
+    .replace(/\b\d{1,2}:\d{2}\s*(?:AM|PM)?\b/gi, " ");
+
+  if (Array.isArray(matchedVinTokens)) {
+    for (let v = 0; v < matchedVinTokens.length; v++) {
+      const rawVinToken = matchedVinTokens[v];
+      if (!rawVinToken) {
+        continue;
+      }
+      scrubbed = scrubbed.split(rawVinToken).join(" ");
+      const compactVin = String(rawVinToken).replace(/[^A-Za-z0-9]/g, "");
+      if (compactVin.length >= 7 && compactVin.length <= 24) {
+        const flexiblePattern = compactVin.split("").map(escapeRegExp).join("[\\s:\\-.\u2013\u2014]*");
+        scrubbed = scrubbed.replace(new RegExp(flexiblePattern, "gi"), " ");
+      }
+    }
+  }
+  return scrubbed;
+}
+
+function advisorNameKey(name) {
+  return normalizeCustomerName(String(name || "")).toLowerCase().replace(/[^a-z]+/g, " ").trim();
+}
+
+// take service advisors out of the text so they are never read as the customer
+function scrubAdvisorText(text, advisorNames) {
+  let scrubbed = String(text || "").replace(
+    /\b(?:service[ \t]+)?(?:advisor|adviser|technician)(?:[ \t]+name)?(?:[ \t]*[:#=-][ \t]*(?:\|[ \t]*)?\n?|[ \t]*\|[ \t]*|[ \t]*\n|[ \t]+)(?:(?!\b(?:customer|cust|client|name|phone|mobile|cell|tel|email|vin|vehicle|ro|tag|status|id)\b)[^|\n])*/gi,
+    function (match) { return match.indexOf("\n") === -1 ? " | " : " | \n"; }
+  );
+  (advisorNames || []).forEach(function (name) {
+    const words = String(name || "").trim().split(/\s+/).map(escapeRegExp);
+    if (words.length < 2) {
+      return;
+    }
+    const lastFirst = words[words.length - 1] + "[ \\t]*,[ \\t]*" + words.slice(0, -1).join("[ \\t]+");
+    scrubbed = scrubbed.replace(new RegExp("(^|[^\\w'-])(?:" + words.join("[ \\t]+") + "|" + lastFirst + ")(?![\\w'-]|[ \\t]+(?:jr|sr|ii|iii)\\b)(?:[ \\t]*[#(\\[]?[ \\t]*\\d{2,7}(?![\\d.-])[)\\]]?)?", "gi"), "$1 | ");
+  });
+  return scrubbed;
+}
+
+// find the best unlabeled 2-4 word person name in scrubbed text, preferring lines adjacent to a phone number
+function findBestUnlabeledPersonName(rawBlock, scrubbedBlock, phoneInfo, isAdvisor) {
+  const rawLines = String(rawBlock || "").split(/\r?\n/);
+  const phoneLineIndices = [];
+  if (phoneInfo && phoneInfo.rawToken) {
+    const hasCustomerPhone = rawLines.some(function (line) { return line.indexOf(phoneInfo.rawToken) !== -1; });
+    for (let r = 0; r < rawLines.length; r++) {
+      if (hasCustomerPhone ? rawLines[r].indexOf(phoneInfo.rawToken) !== -1 : PHONE_EXTRACT_REGEX.test(rawLines[r])) {
+        phoneLineIndices.push(r);
+      }
+    }
+  }
+
+  let firstCandidate = "";
+  let phoneAdjacentCandidate = "";
+  const scrubbedLines = String(scrubbedBlock || "").split(/\r?\n/);
+  for (let i = 0; i < scrubbedLines.length; i++) {
+    const segments = scrubbedLines[i].split(/[|\t•]+/);
+    for (let s = 0; s < segments.length; s++) {
+      const candName = extractCleanPersonNameCandidate(segments[s]);
+      if (candName === "" || (isAdvisor && isAdvisor(candName))) {
+        continue;
+      }
+      if (firstCandidate === "") {
+        firstCandidate = candName;
+      }
+      for (let p = 0; p < phoneLineIndices.length; p++) {
+        if (Math.abs(i - phoneLineIndices[p]) <= 2) {
+          phoneAdjacentCandidate = candName;
+          break;
+        }
+      }
+      if (phoneAdjacentCandidate !== "") {
+        break;
+      }
+    }
+    if (phoneAdjacentCandidate !== "") {
+      break;
+    }
+  }
+
+  if (phoneAdjacentCandidate !== "") {
+    return phoneAdjacentCandidate;
+  }
+  return firstCandidate;
+}
+
+// find a loose customer # on the customer's own line, or up to 2 lines away
+function findBestUnlabeledCustomerNumber(rawText, customerName) {
+  const lines = String(rawText || "").split(/\r?\n/);
+  const nameWords = String(customerName || "").toLowerCase().split(/\s+/).filter(Boolean);
+  const candidates = [];
+  const excludedContext = /\b(?:vin|phone|mobile|tel|cell|fax|ext|extension|odometer|mileage|model|year|ro|repair order|order|ref|reference|invoice|po|job|tag|plate|appointment|date|time|stock|total|amount|balance|qty|hours)\b|\$/i;
+  const numberRegex = /(?:^|[^\dA-Za-z])([#(\[]?\s*\d+(?:[-\u2013\u2014]\d+)*\s*[)\]]?)(?=$|[^\dA-Za-z])/g;
+
+  const hasName = function (line) {
+    if (nameWords.length === 0) {
+      return extractCleanPersonNameCandidate(line) !== "";
+    }
+    const lower = line.toLowerCase();
+    return nameWords.every(function (word) { return lower.indexOf(word) !== -1; });
+  };
+
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i];
+    if (excludedContext.test(line) || isAddressText(line)) {
+      continue;
+    }
+
+    let score = 0;
+    if (/\b(?:customer|cust|account|client)\b/i.test(line)) {
+      score = 120;
+    } else if (hasName(line)) {
+      score = 90;
+    } else {
+      for (let distance = 1; distance <= 2 && score === 0; distance++) {
+        const isNear = [i - distance, i + distance].some(function (n) {
+          return n >= 0 && n < lines.length && !excludedContext.test(lines[n]) && hasName(lines[n]);
+        });
+        if (isNear) {
+          score = distance === 1 ? 55 : 40;
+        }
+      }
+    }
+    if (score === 0) {
+      continue;
+    }
+
+    numberRegex.lastIndex = 0;
+    let match = numberRegex.exec(line);
+    while (match !== null) {
+      const cleanedNumber = cleanCustomerNumberToken(match[1]);
+      if (cleanedNumber !== "" && isAcceptableCustomerNumber(match[1], false)) {
+        candidates.push({ value: cleanedNumber, score: score, position: i });
+      }
+      match = numberRegex.exec(line);
+    }
+  }
+
+  candidates.sort(function (a, b) {
+    return b.score - a.score || a.position - b.position;
+  });
+  if (candidates.length > 0) {
+    return candidates[0].value;
+  }
+  return "";
+}
+
+// extract customer # after an explicit label, tolerating arbitrary spaces, colons, up to 2 line wraps, and OCR digit lookalikes
+function extractLabeledCustomerNumber(scrubbedText) {
+  const text = String(scrubbedText || "");
+  const labelRegex = /(?:\b(?:customer|cust\.?|account|acct\.?|client|member|profile|dms)(?:[ \t:.\-]*\r?\n?[ \t:.\-]*)?(?:id|no\.?|num\.?|number|#)|(?:^|[\n|])[ \t]*id(?=[ \t]*[:#|]))(?=$|[\s:;#=\-\u2010-\u2015\u2212•|(0-9\[])/gi;
+  // ocr columns arrive as "Customer # | 482910", so one divider may sit between the label and its value
+  const sepRegex = /^(?:[ \t:;#=\-\u2010-\u2015\u2212•]*\r?\n?){1,2}[ \t:;#=\-\u2010-\u2015\u2212•]*(?:\|[ \t:;#=-]*)?/;
+  const valueRegex = /^([#(\[]*[ \t]*[0-9OoQqIil|]+(?:[ \t:\-\u2010-\u2015\u2212]+[ \t]*[0-9OoQqIil|]+)*[ \t]*[)\]]*)/;
+  const phoneStartRegex = /^(?:\+?1[-.:\s\u2010-\u2015]*)?[\[(]?[2-9][0-9]{2}[\])]?[-.:\s\u2010-\u2015]*[0-9]{3}[-.:\s\u2010-\u2015]*[0-9]{4}\b/;
+  const timeTokenRegex = /^[0-9]{1,2}:[0-9]{2}[ \t]*(?:AM|PM)?$/i;
+
+  let match = labelRegex.exec(text);
+  while (match !== null) {
+    const afterLabel = text.slice(match.index + match[0].length);
+    const sepMatch = afterLabel.match(sepRegex);
+    const sepLen = sepMatch ? sepMatch[0].length : 0;
+    const remainder = afterLabel.slice(sepLen);
+    const lineEnd = remainder.search(/[\r\n|;]/);
+    const valueLine = (lineEnd === -1 ? remainder : remainder.slice(0, lineEnd)).trim();
+
+    if (valueLine !== "" && !phoneStartRegex.test(valueLine)) {
+      const valueMatch = valueLine.match(valueRegex);
+      if (valueMatch) {
+        const rawCandidate = valueMatch[1];
+        if (!timeTokenRegex.test(rawCandidate.trim())) {
+          const rawDigitsOnly = rawCandidate.replace(/[^0-9]/g, "");
+          if (rawDigitsOnly.length <= 7 && isAcceptableCustomerNumber(rawCandidate, true)) {
+            const cleaned = cleanCustomerNumberToken(rawCandidate, true);
+            if (cleaned !== "") {
+              return cleaned;
+            }
+          }
+        }
+      }
+    }
+
+    match = labelRegex.exec(text);
+  }
+  return "";
+}
+
+// tidy the text after a "Customer Name" label: first column only, without neighboring fields or [edit] links
+function cleanLabeledNameValue(rawValue) {
+  return rawValue
+    .replace(/^[\s|]+/, "")
+    .split("|")[0]
+    .replace(/\s+(?:Vehicle|Phone|Email|VIN|Last\s+Visit|Appointment|Upcoming|Notify|Cancel|Edit|RO\s*#|Tag\s*#)\b.*/i, "")
+    .replace(/\s+(?:Customer|Cust\.?|Client|Account|Acct\.?|Profile|DMS|ID|Mobile|Cell|Tel|Home|Work)\s*(?:ID|No\.?|Number)?\s*[:#].*/i, "")
+    .replace(/\s*\[\s*(?:edit|view|copy)\s*\]/gi, "")
+    .replace(/\s*[(\[][^0-9)\]]{0,12}[)\]]\s*$/g, "")
+    .replace(/\s*[^\w)\]]+\s*$/, "")
+    .trim();
+}
+
+// read the vin, phone, customer #, and name out of one block of text without touching the page.
+// options.advisorNames are never returned as the customer; options.preferredNameText is searched first for a loose name.
+function extractFieldsFromText(rawText, options) {
+  const settings = options || {};
+  const text = cleanOcrText(rawText);
+  const fields = {
+    vin: "",
+    vinScore: -1,
+    phone: "",
+    phoneLabeled: false,
+    name: "",
+    nameLabeled: false,
+    customerNumber: "",
+    customerNumberLabeled: false
+  };
+  if (text === "") {
+    return fields;
+  }
+
+  const advisorKeys = (settings.advisorNames || []).map(advisorNameKey);
+  const isAdvisor = function (name) {
+    return advisorKeys.indexOf(advisorNameKey(name)) !== -1;
+  };
+
+  const vinInfo = extractAndCleanVin(text);
+  fields.vin = vinInfo.vin;
+  fields.vinScore = vinInfo.score;
+
+  const phoneInfo = extractPhoneFromText(text, vinInfo.matchedTokens);
+  if (phoneInfo) {
+    fields.phone = phoneInfo.formatted;
+    fields.phoneLabeled = phoneInfo.isLabeled;
+  }
+
+  const usedTokens = vinInfo.matchedTokens.concat(phoneInfo ? phoneInfo.allTokens : []);
+  const scrub = function (block) {
+    return scrubNonCustomerText(scrubAdvisorText(block, settings.advisorNames), usedTokens);
+  };
+  const scrubbedText = scrub(text);
+
+  // explicit customer number label (allows 2-7 digits, brackets, hyphens, #, stray spaces/colons, line breaks, OCR digit fixes)
+  fields.customerNumber = extractLabeledCustomerNumber(scrubbedText);
+  fields.customerNumberLabeled = fields.customerNumber !== "";
+
+  // labeled customer name first, splitting out any attached variable-length customer #
+  const nameRegex = /\b(?:(?:customer|cust\.?|client)[ \t]*name|(?:customer|client)(?![ \t:.\-\r\n|]*(?:(?:id|no\.?|num\.?|number)(?![A-Za-z])|#))|name)(?:(?:[ \t]*[:#\-][ \t]*)+(?:\|[ \t]*)?(?:\r?\n[ \t]*)?|[ \t]*\|[ \t]*|\r?\n[ \t]*)([^\r\n]+)/gi;
+  let nameMatch = nameRegex.exec(scrubbedText);
+  while (nameMatch !== null && fields.name === "") {
+    const labeledValue = cleanLabeledNameValue(nameMatch[1]);
+    if (!/^(?:(?:customer|cust\.?|client|account|acct\.?|phone|mobile|tel|cell|vin|repair|tag|email|address|advisor|vehicle|model|year|id|name)\b|ro[ \t]*(?:$|[:#\d]))/i.test(labeledValue)) {
+      const split = splitNameAndCustomerNumber(labeledValue, { isLabeled: true });
+      const labeledName = stripLeadingAvatarInitials(split.name);
+      if (labeledName !== "" && !isNonCustomerNameText(labeledName, { isLabeled: true }) && !isAdvisor(labeledName)) {
+        fields.name = labeledName;
+        fields.nameLabeled = true;
+      }
+      if (split.customerNumber !== "" && fields.customerNumber === "") {
+        fields.customerNumber = split.customerNumber;
+        fields.customerNumberLabeled = true;
+      }
+    }
+    nameMatch = nameRegex.exec(scrubbedText);
+  }
+
+  // fallback: tekion/awp header format like "John Smith (4829)" or "SMITH, JOHN [48-2910]"
+  if (fields.name === "" || fields.customerNumber === "") {
+    const segments = scrubbedText.split(/[|\t•\n]+/);
+    for (let i = 0; i < segments.length; i++) {
+      const seg = segments[i].trim();
+      if (seg === "" || isAddressText(seg) || /\b(?:vin|phone|tel|cell|fax|odometer|mileage)\b/i.test(seg)) {
+        continue;
+      }
+      const split = splitNameAndCustomerNumber(seg);
+      const segName = stripLeadingAvatarInitials(split.name);
+      const wordCount = segName.split(/\s+/).length;
+      if (split.customerNumber !== "" && wordCount >= 2 && wordCount <= 5 && !isAdvisor(segName)) {
+        if (fields.name === "") {
+          fields.name = segName;
+        }
+        if (fields.customerNumber === "") {
+          fields.customerNumber = split.customerNumber;
+        }
+        break;
+      }
+    }
+  }
+
+  // unlabeled tekion RO header bars: rightmost banner column first when there is one, then the full text
+  if (fields.name === "" && settings.preferredNameText) {
+    const preferredText = cleanOcrText(settings.preferredNameText);
+    fields.name = findBestUnlabeledPersonName(preferredText, scrub(preferredText), phoneInfo, isAdvisor);
+  }
+  if (fields.name === "") {
+    fields.name = findBestUnlabeledPersonName(text, scrubbedText, phoneInfo, isAdvisor);
+  }
+
+  if (fields.customerNumber === "") {
+    fields.customerNumber = findBestUnlabeledCustomerNumber(scrubbedText, fields.name);
+  }
+  return fields;
+}
+
+// combine separate ocr passes field by field, so one garbled pass cannot spoil a cleaner read.
+// each pass is { fields, isRecovery }; the recovery pass only reads uppercase ids, so it only fills the vin and customer #.
+function mergeExtractedFields(passes) {
+  const pickBest = function (key, scoreFields) {
+    const totals = {};
+    let best = "";
+    passes.forEach(function (pass) {
+      const value = pass.fields[key];
+      if (value === "" || (pass.isRecovery && key !== "vin" && key !== "customerNumber")) {
+        return;
+      }
+      // passes that agree back each other up, but never enough to outrank a better kind of match
+      const score = scoreFields(pass.fields) - (pass.isRecovery && key === "customerNumber" ? 60 : 0);
+      totals[value] = totals[value] === undefined ? score : Math.max(totals[value], score) + 5;
+      if (best === "" || totals[value] > totals[best]) {
+        best = value;
+      }
+    });
+    return best;
+  };
+
+  return {
+    vin: pickBest("vin", function (fields) { return fields.vinScore; }),
+    phone: pickBest("phone", function (fields) { return fields.phoneLabeled ? 100 : 40; }),
+    name: pickBest("name", function (fields) {
+      const words = fields.name.split(" ");
+      const isClean = words.length >= 2 && words.every(function (word) {
+        return /^(?:[A-Z][a-z]*\.?|de|van|von|la|le|da|del|(?:[A-Z][a-z]*['-]?)+[a-z]\.?)$/.test(word);
+      });
+      return (fields.nameLabeled ? 100 : 40) + (isClean ? 30 : 0);
+    }),
+    customerNumber: pickBest("customerNumber", function (fields) { return fields.customerNumberLabeled ? 100 : 40; })
+  };
+}
+
+// say which core fields a read is still missing
+function assessOcrExtraction(source, options) {
+  const fields = typeof source === "string" ? extractFieldsFromText(source, options) : source;
+  return {
+    hasVin17: fields.vin.length === 17,
+    hasValidVin: isValidVinCheckDigit(fields.vin),
+    hasCustNum: fields.customerNumber !== "",
+    hasName: fields.name !== "",
+    hasPhone: fields.phone !== ""
+  };
+}
+
+function getAdvisorNames() {
+  return appState.advisors.map(function (advisor) { return advisor.name; });
+}
+
+// put the extracted fields on the form
+function applyExtractedFields(fields, options) {
+  const targets = {
+    "customer-vin": fields.vin,
+    "customer-phone": fields.phone,
+    "customer-name": fields.name,
+    "customer-number": fields.customerNumber
+  };
+  const clearPrevious = Boolean(options && options.clearPrevious);
+  let matchedCount = 0;
+  Object.keys(targets).forEach(function (id) {
+    const input = document.getElementById(id);
+    if (!input) {
+      return;
+    }
+    if (targets[id] !== "") {
+      input.value = targets[id];
+      matchedCount = matchedCount + 1;
+    } else if (clearPrevious) {
+      input.value = "";
+    }
+  });
+
+  const vinHelper = document.getElementById("vin-helper-text");
+  if (vinHelper && fields.vin !== "") {
+    vinHelper.textContent = "awp last 7 digits: " + extractLast7Vin(fields.vin);
+  } else if (vinHelper && clearPrevious) {
+    vinHelper.textContent = "paste full vin or 7 chars for awp";
+  }
+
+  updateEmailPreview();
+  showToast("auto-filled " + matchedCount + " field(s) from pasted info.");
+}
+
+// pull out the vin, phone, customer #, and name from pasted tekion text
+function parseTekionOrAwpText(rawText, options) {
+  if (cleanOcrText(rawText) === "") {
+    showToast("no text found to parse.");
+    return;
+  }
+  applyExtractedFields(extractFieldsFromText(rawText, { advisorNames: getAdvisorNames() }), options);
+}
+
+// show my pasted screenshot in the middle column
+function handleScreenshotBlob(blob) {
+  if (!blob) {
+    return;
+  }
+  if (blob.size > MAX_SCREENSHOT_FILE_SIZE_BYTES) {
+    showToast("image is too large to scan. please use an image under 20 mb.");
+    return;
+  }
+  clearScreenshotPreview("loading screenshot...");
+  const reader = new FileReader();
+  activeScreenshotFileReader = reader;
+  reader.onload = function (event) {
+    if (activeScreenshotFileReader !== reader) {
+      return;
+    }
+    activeScreenshotFileReader = null;
+    reader.onload = null;
+    reader.onerror = null;
+    const dataUrl = event.target.result;
+    if (typeof dataUrl !== "string" || dataUrl === "") {
+      const statusText = document.getElementById("ocr-status-text");
+      if (statusText) statusText.textContent = "could not read screenshot. please try again.";
+      showToast("could not read screenshot. please try again.");
+      return;
+    }
+    appState.screenshotDataUrl = dataUrl;
+    const imgEl = document.getElementById("screenshot-img");
+    const previewWrap = document.getElementById("screenshot-preview-wrap");
+    const placeholder = document.getElementById("paste-placeholder");
+    const ocrBtn = document.getElementById("run-ocr-btn");
+    const clearBtn = document.getElementById("clear-screenshot-btn");
+    const statusText = document.getElementById("ocr-status-text");
+
+    if (imgEl) {
+      imgEl.src = appState.screenshotDataUrl;
+    }
+    if (previewWrap) {
+      previewWrap.classList.remove("hidden");
+    }
+    if (placeholder) {
+      placeholder.classList.add("hidden");
+    }
+    if (ocrBtn) {
+      ocrBtn.disabled = false;
+    }
+    if (clearBtn) {
+      clearBtn.disabled = false;
+    }
+    if (statusText) {
+      statusText.textContent = "screenshot attached! auto-scanning with ocr...";
+    }
+    showToast("screenshot pasted - running auto-ocr...");
+    runScreenshotOcr();
+  };
+  reader.onerror = function () {
+    if (activeScreenshotFileReader !== reader) {
+      return;
+    }
+    activeScreenshotFileReader = null;
+    reader.onload = null;
+    reader.onerror = null;
+    const statusText = document.getElementById("ocr-status-text");
+    if (statusText) statusText.textContent = "could not read screenshot. please try again.";
+    showToast("could not read screenshot. please try again.");
+  };
+  try {
+    reader.readAsDataURL(blob);
+  } catch (err) {
+    if (activeScreenshotFileReader === reader) {
+      activeScreenshotFileReader = null;
+    }
+    reader.onload = null;
+    reader.onerror = null;
+    console.error("Could not read screenshot image.", err);
+    const statusText = document.getElementById("ocr-status-text");
+    if (statusText) statusText.textContent = "could not read screenshot. please try again.";
+    showToast("could not read screenshot. please try again.");
+  }
+}
+
+// pad a canvas region with solid white borders so tesseract reads edge characters cleanly
+function buildPaddedColumnDataUrl(sourceCanvas, startX, width, height, pad) {
+  const colCanvas = document.createElement("canvas");
+  colCanvas.width = width + pad * 2;
+  colCanvas.height = height + pad * 2;
+  const colCtx = colCanvas.getContext("2d");
+  if (!colCtx) {
+    colCanvas.width = 0;
+    colCanvas.height = 0;
+    return "";
+  }
+  try {
+    colCtx.fillStyle = "#ffffff";
+    colCtx.fillRect(0, 0, colCanvas.width, colCanvas.height);
+    colCtx.drawImage(sourceCanvas, startX, 0, width, height, pad, pad, width, height);
+    return colCanvas.toDataURL("image/png");
+  } finally {
+    colCanvas.width = 0;
+    colCanvas.height = 0;
+  }
+}
+
+// detect full-height gray vertical divider lines inside wide short banners.
+// expects the original grayscale; contrast stretching would push the pale lines out of range.
+function detectVerticalBannerDividers(rawGray, width, height, scale) {
+  const dividers = [];
+  const yStart = Math.floor(height * 0.1);
+  const yEnd = Math.ceil(height * 0.9);
+  const sampleRows = Math.max(1, yEnd - yStart);
+  const xMin = Math.floor(width * 0.05);
+  const xMax = Math.ceil(width * 0.95);
+  const minGap = Math.max(80 * scale, Math.floor(width * 0.14));
+  const reach = Math.max(3, Math.round(4 * scale));
+
+  const columnAverage = new Float32Array(width);
+  for (let x = 0; x < width; x++) {
+    let sum = 0;
+    for (let y = yStart; y < yEnd; y++) {
+      sum += rawGray[y * width + x];
+    }
+    columnAverage[x] = sum / sampleRows;
+  }
+
+  for (let x = xMin; x < xMax; x++) {
+    const avg = columnAverage[x];
+    // a divider is a thin line, so the page on both sides must be lighter (skips gray panels and backgrounds)
+    const left = columnAverage[Math.max(0, x - reach)];
+    const right = columnAverage[Math.min(width - 1, x + reach)];
+    if (avg >= 242 || avg > left - 5 || avg > right - 5) {
+      continue;
+    }
+    let grayCount = 0;
+    for (let y = yStart; y < yEnd; y++) {
+      const g = rawGray[y * width + x];
+      if (g >= 140 && g <= 240) {
+        grayCount++;
+      }
+    }
+    if (grayCount / sampleRows >= 0.7 && (dividers.length === 0 || x - dividers[dividers.length - 1] >= minGap)) {
+      dividers.push(x);
+    }
+  }
+  return dividers;
+}
+
+const MAX_OCR_PIXEL_COUNT = 4500000;
+const MAX_SCREENSHOT_FILE_SIZE_BYTES = 20 * 1024 * 1024;
+// every character that normally shows up on tekion/awp screens; leaving one out makes tesseract guess a wrong one
+const OCR_CHAR_WHITELIST = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789 #:;.,-_/\\()[]{}|+=@'\"&*%$!?<>~";
+const OCR_VIN_ID_WHITELIST = "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789:#- ()[]";
+
+function rgbaToGrayscale(rgbaData, width, height) {
+  const pixelCount = width * height;
+  const gray = new Float32Array(pixelCount);
+  let brightnessTotal = 0;
+  let darkPixelCount = 0;
+
+  for (let p = 0; p < pixelCount; p++) {
+    const i = p * 4;
+    const alpha = rgbaData[i + 3] / 255;
+    let lum = rgbaData[i] * 0.299 + rgbaData[i + 1] * 0.587 + rgbaData[i + 2] * 0.114;
+    if (alpha < 1) {
+      lum = lum * alpha + 255 * (1 - alpha);
+    }
+    gray[p] = lum;
+    brightnessTotal += lum;
+    if (lum < 128) {
+      darkPixelCount++;
+    }
+  }
+
+  const avgBrightness = pixelCount > 0 ? brightnessTotal / pixelCount : 255;
+  // invert dark-mode screenshots so tesseract always reads dark text on a light background.
+  // go by what most pixels are, since a black header or sidebar can drag down the average of a light page.
+  const isDarkBackground = darkPixelCount > pixelCount / 2;
+  if (isDarkBackground) {
+    for (let p = 0; p < pixelCount; p++) {
+      gray[p] = 255 - gray[p];
+    }
+  }
+
+  return {
+    gray: gray,
+    avgBrightness: avgBrightness,
+    isDarkBackground: isDarkBackground
+  };
+}
+
+// remove isolated single-pixel impulse noise without blurring thin 1px UI text strokes
+function despeckleGrayscale3x3(gray, width, height) {
+  const out = new Float32Array(gray);
+  const diffThreshold = 35;
+  for (let y = 1; y < height - 1; y++) {
+    const row = y * width;
+    for (let x = 1; x < width - 1; x++) {
+      const idx = row + x;
+      const c = gray[idx];
+      const n = gray[idx - width];
+      const s = gray[idx + width];
+      const w = gray[idx - 1];
+      const e = gray[idx + 1];
+      const brightOutlier = (c - n > diffThreshold) && (c - s > diffThreshold) && (c - w > diffThreshold) && (c - e > diffThreshold);
+      const darkOutlier = (n - c > diffThreshold) && (s - c > diffThreshold) && (w - c > diffThreshold) && (e - c > diffThreshold);
+      if (brightOutlier || darkOutlier) {
+        const neighbors = [n, s, w, e].sort(function (a, b) { return a - b; });
+        out[idx] = (neighbors[1] + neighbors[2]) * 0.5;
+      }
+    }
+  }
+  return out;
+}
+
+// mild 3x3 separable Gaussian unsharp mask to sharpen anti-aliased or blurry UI text
+function unsharpMaskGrayscale(gray, width, height, amount) {
+  const strength = typeof amount === "number" ? amount : 0.65;
+  const temp = new Float32Array(width * height);
+  const out = new Float32Array(width * height);
+
+  for (let y = 0; y < height; y++) {
+    const row = y * width;
+    for (let x = 0; x < width; x++) {
+      const x0 = x > 0 ? x - 1 : 0;
+      const x2 = x + 1 < width ? x + 1 : width - 1;
+      temp[row + x] = gray[row + x0] * 0.25 + gray[row + x] * 0.5 + gray[row + x2] * 0.25;
+    }
+  }
+
+  for (let y = 0; y < height; y++) {
+    const y0 = y > 0 ? y - 1 : 0;
+    const y2 = y + 1 < height ? y + 1 : height - 1;
+    const row0 = y0 * width;
+    const row = y * width;
+    const row2 = y2 * width;
+    for (let x = 0; x < width; x++) {
+      const blurred = temp[row0 + x] * 0.25 + temp[row + x] * 0.5 + temp[row2 + x] * 0.25;
+      let val = gray[row + x] + strength * (gray[row + x] - blurred);
+      if (val < 0) val = 0;
+      else if (val > 255) val = 255;
+      out[row + x] = val;
+    }
+  }
+  return out;
+}
+
+// stretch faded screenshots to full contrast. clean ones already use the full range, so they are left alone:
+// clipping them would turn soft letter edges and pale table lines solid black.
+function stretchContrastGrayscale(gray) {
+  const pixelCount = gray.length;
+  const out = new Float32Array(pixelCount);
+  if (pixelCount === 0) {
+    return out;
+  }
+
+  const histogram = new Uint32Array(256);
+  for (let p = 0; p < pixelCount; p++) {
+    let bin = Math.round(gray[p]);
+    if (bin < 0) bin = 0;
+    else if (bin > 255) bin = 255;
+    histogram[bin]++;
+  }
+
+  const percentileGray = function (percentile) {
+    const target = Math.max(1, Math.floor(pixelCount * percentile));
+    let total = 0;
+    for (let bin = 0; bin < 256; bin++) {
+      total += histogram[bin];
+      if (total >= target) {
+        return bin;
+      }
+    }
+    return 255;
+  };
+
+  let lowGray = percentileGray(0.003);
+  const highGray = percentileGray(0.98);
+  // when there is very little text, the 0.3% point can land on pale borders, so use the real ink level
+  const inkGray = percentileGray(0.0002);
+  if (lowGray - inkGray > 40) {
+    lowGray = inkGray;
+  }
+  const contrastRange = highGray - lowGray;
+  if (contrastRange >= 170) {
+    out.set(gray);
+    return out;
+  }
+
+  for (let p = 0; p < pixelCount; p++) {
+    let contrasted;
+    if (contrastRange >= 32) {
+      contrasted = (gray[p] - lowGray) * 255 / contrastRange;
+    } else {
+      contrasted = (gray[p] - 128) * 1.32 + 128;
+    }
+    if (contrasted < 0) contrasted = 0;
+    else if (contrasted > 255) contrasted = 255;
+    out[p] = contrasted;
+  }
+  return out;
+}
+
+// O(W*H) integral-image Bradley-Roth local adaptive thresholding with a flat-background floor
+function adaptiveThresholdBradleyRoth(gray, width, height, windowRadius, tPercent) {
+  const radius = typeof windowRadius === "number" && windowRadius >= 1
+    ? Math.round(windowRadius)
+    : Math.max(8, Math.round(Math.min(width, height) * 0.03));
+  const t = typeof tPercent === "number" ? tPercent : 0.12;
+  const minLocalDrop = 14;
+
+  const stride = width + 1;
+  const integral = new Float64Array(stride * (height + 1));
+  for (let y = 0; y < height; y++) {
+    let rowSum = 0;
+    const srcRow = y * width;
+    const dstRow = (y + 1) * stride;
+    const prevRow = y * stride;
+    for (let x = 0; x < width; x++) {
+      rowSum += gray[srcRow + x];
+      integral[dstRow + x + 1] = integral[prevRow + x + 1] + rowSum;
+    }
+  }
+
+  const out = new Float32Array(width * height);
+  const factor = 1 - t;
+  for (let y = 0; y < height; y++) {
+    const y0 = Math.max(0, y - radius);
+    const y1 = Math.min(height - 1, y + radius);
+    const rowOff = y * width;
+    const intY0 = y0 * stride;
+    const intY1 = (y1 + 1) * stride;
+    for (let x = 0; x < width; x++) {
+      const x0 = Math.max(0, x - radius);
+      const x1 = Math.min(width - 1, x + radius);
+      const count = (x1 - x0 + 1) * (y1 - y0 + 1);
+      const sum = integral[intY1 + x1 + 1] - integral[intY0 + x1 + 1] - integral[intY1 + x0] + integral[intY0 + x0];
+      const mean = sum / count;
+      const val = gray[rowOff + x];
+      out[rowOff + x] = (val < mean * factor && val < mean - minLocalDrop) ? 0 : 255;
+    }
+  }
+  return out;
+}
+
+// estimate skew angle in [-6, +6] degrees (0.5 deg steps) via horizontal projection variance; returns 0 for straight snips
+function estimateSkewAngleDegrees(gray, width, height) {
+  if (width < 40 || height < 20) {
+    return 0;
+  }
+
+  const maxDim = 320;
+  const dsScale = Math.min(1, maxDim / Math.max(width, height));
+  const dw = Math.max(20, Math.round(width * dsScale));
+  const dh = Math.max(12, Math.round(height * dsScale));
+  const ds = new Float32Array(dw * dh);
+
+  for (let y = 0; y < dh; y++) {
+    const sy0 = Math.floor(y / dsScale);
+    const sy1 = Math.min(height, Math.max(sy0 + 1, Math.floor((y + 1) / dsScale)));
+    for (let x = 0; x < dw; x++) {
+      const sx0 = Math.floor(x / dsScale);
+      const sx1 = Math.min(width, Math.max(sx0 + 1, Math.floor((x + 1) / dsScale)));
+      let sum = 0;
+      let count = 0;
+      for (let sy = sy0; sy < sy1; sy++) {
+        const rowOff = sy * width;
+        for (let sx = sx0; sx < sx1; sx++) {
+          sum += gray[rowOff + sx];
+          count++;
+        }
+      }
+      ds[y * dw + x] = sum / count;
+    }
+  }
+
+  const localRad = Math.max(4, Math.round(Math.min(dw, dh) * 0.08));
+  const bin = adaptiveThresholdBradleyRoth(ds, dw, dh, localRad, 0.12);
+  const inkX = [];
+  const inkY = [];
+  for (let y = 1; y < dh - 1; y++) {
+    const row = y * dw;
+    for (let x = 1; x < dw - 1; x++) {
+      if (bin[row + x] === 0) {
+        inkX.push(x - dw * 0.5);
+        inkY.push(y - dh * 0.5);
+      }
+    }
+  }
+
+  if (inkX.length < 30) {
+    return 0;
+  }
+
+  const maxBins = dh + dw;
+  const centerBin = Math.floor(maxBins * 0.5);
+  const bins = new Uint32Array(maxBins);
+
+  const scoreAngle = function (deg) {
+    bins.fill(0);
+    const rad = deg * Math.PI / 180;
+    const sinA = Math.sin(rad);
+    const cosA = Math.cos(rad);
+    for (let i = 0; i < inkX.length; i++) {
+      // Matches Canvas ctx.rotate(-rad) direction so rotating by -bestAngle levels skewed text.
+      const bin = Math.round(-inkX[i] * sinA + inkY[i] * cosA) + centerBin;
+      if (bin >= 0 && bin < maxBins) {
+        bins[bin]++;
+      }
+    }
+    let varianceSum = 0;
+    for (let b = 0; b < maxBins; b++) {
+      const c = bins[b];
+      if (c > 0) {
+        varianceSum += c * c;
+      }
+    }
+    return varianceSum;
+  };
+
+  const zeroScore = scoreAngle(0);
+  if (zeroScore <= 0) {
+    return 0;
+  }
+
+  let bestAngle = 0;
+  let bestScore = zeroScore;
+  for (let deg = -6; deg <= 6; deg += 0.5) {
+    if (deg === 0) {
+      continue;
+    }
+    const sc = scoreAngle(deg);
+    if (sc > bestScore) {
+      bestScore = sc;
+      bestAngle = deg;
+    }
+  }
+
+  if (bestAngle !== 0 && bestScore >= zeroScore * 1.12) {
+    return bestAngle;
+  }
+  return 0;
+}
+
+function writeGrayscaleToRgba(gray, rgbaData) {
+  const pixelCount = gray.length;
+  for (let p = 0; p < pixelCount; p++) {
+    const i = p * 4;
+    const v = gray[p];
+    rgbaData[i] = v;
+    rgbaData[i + 1] = v;
+    rgbaData[i + 2] = v;
+    rgbaData[i + 3] = 255;
+  }
+}
+
+function buildPaddedCanvasDataUrl(sourceCanvas, pad) {
+  const outCanvas = document.createElement("canvas");
+  outCanvas.width = sourceCanvas.width + pad * 2;
+  outCanvas.height = sourceCanvas.height + pad * 2;
+  const outCtx = outCanvas.getContext("2d");
+  try {
+    if (outCtx) {
+      outCtx.fillStyle = "#ffffff";
+      outCtx.fillRect(0, 0, outCanvas.width, outCanvas.height);
+      outCtx.drawImage(sourceCanvas, pad, pad);
+      return outCanvas.toDataURL("image/png");
+    }
+    return sourceCanvas.toDataURL("image/png");
+  } finally {
+    outCanvas.width = 0;
+    outCanvas.height = 0;
+  }
+}
+
+// enlarge small tekion fonts as far as the pixel budget allows (tesseract reads 11-13px text poorly)
+function computeOcrScale(width, height) {
+  let scale = 2;
+  if (height < 160) {
+    scale = Math.min(4, Math.max(3, Math.ceil(240 / height)));
+    const maxScaleForWidth = Math.floor(3600 / width) || 1;
+    scale = Math.max(1, Math.min(scale, maxScaleForWidth));
+  }
+  return Math.min(scale, Math.sqrt(MAX_OCR_PIXEL_COUNT / (width * height)));
+}
+
+// upscale, fix dark mode, and deskew, then emit a clean grayscale copy plus sharpened and binarized fallbacks
+function preprocessImageForOcr(dataUrl) {
+  return new Promise(function (resolve, reject) {
+    const img = new Image();
+    img.onload = function () {
+      let workCanvas = null;
+      let deskewCanvas = null;
+      let grayState = null;
+      try {
+        const scale = computeOcrScale(img.width, img.height);
+        let scaledW = Math.max(1, Math.floor(img.width * scale));
+        let scaledH = Math.max(1, Math.floor(img.height * scale));
+        const pad = 24;
+
+        workCanvas = document.createElement("canvas");
+        workCanvas.width = scaledW;
+        workCanvas.height = scaledH;
+        let workCtx = workCanvas.getContext("2d");
+        if (!workCtx) {
+          throw new Error("could not create image canvas for OCR");
+        }
+        workCtx.imageSmoothingEnabled = true;
+        workCtx.imageSmoothingQuality = "high";
+        workCtx.fillStyle = "#ffffff";
+        workCtx.fillRect(0, 0, scaledW, scaledH);
+        workCtx.drawImage(img, 0, 0, scaledW, scaledH);
+
+        let imageData = workCtx.getImageData(0, 0, scaledW, scaledH);
+        grayState = rgbaToGrayscale(imageData.data, scaledW, scaledH);
+        const deskewAngleDeg = estimateSkewAngleDegrees(grayState.gray, scaledW, scaledH);
+
+        if (Math.abs(deskewAngleDeg) >= 0.5) {
+          const rad = -deskewAngleDeg * Math.PI / 180;
+          const absCos = Math.abs(Math.cos(rad));
+          const absSin = Math.abs(Math.sin(rad));
+          const rotW = Math.max(1, Math.ceil(scaledW * absCos + scaledH * absSin));
+          const rotH = Math.max(1, Math.ceil(scaledW * absSin + scaledH * absCos));
+          if (rotW * rotH <= MAX_OCR_PIXEL_COUNT * 1.25) {
+            deskewCanvas = document.createElement("canvas");
+            deskewCanvas.width = rotW;
+            deskewCanvas.height = rotH;
+            const deskewCtx = deskewCanvas.getContext("2d");
+            if (deskewCtx) {
+              deskewCtx.fillStyle = grayState.isDarkBackground ? "#000000" : "#ffffff";
+              deskewCtx.fillRect(0, 0, rotW, rotH);
+              deskewCtx.translate(rotW * 0.5, rotH * 0.5);
+              deskewCtx.rotate(rad);
+              deskewCtx.imageSmoothingEnabled = true;
+              deskewCtx.imageSmoothingQuality = "high";
+              deskewCtx.drawImage(workCanvas, -scaledW * 0.5, -scaledH * 0.5);
+
+              workCanvas.width = 0;
+              workCanvas.height = 0;
+              workCanvas = deskewCanvas;
+              deskewCanvas = null;
+              workCtx = deskewCtx;
+              scaledW = rotW;
+              scaledH = rotH;
+              imageData = workCtx.getImageData(0, 0, scaledW, scaledH);
+              grayState = rgbaToGrayscale(imageData.data, scaledW, scaledH);
+            }
+          }
+        }
+
+        // the first pass reads this clean copy; sharpening and thresholding are only for fallback passes
+        const clean = stretchContrastGrayscale(grayState.gray);
+        const dividers = img.width / img.height >= 3.2
+          ? detectVerticalBannerDividers(grayState.gray, scaledW, scaledH, scale)
+          : [];
+
+        writeGrayscaleToRgba(clean, imageData.data);
+        workCtx.putImageData(imageData, 0, 0);
+        const fullDataUrl = buildPaddedCanvasDataUrl(workCanvas, pad);
+
+        const columnDataUrls = [];
+        if (dividers.length >= 1) {
+          const bounds = [0].concat(dividers, [scaledW]);
+          const trimEdge = 4 * scale;
+          for (let b = 0; b < bounds.length - 1; b++) {
+            let left = bounds[b] + trimEdge;
+            let right = bounds[b + 1] - trimEdge;
+            if (b === 0) left = bounds[b];
+            if (b === bounds.length - 2) right = bounds[b + 1];
+            const sliceW = right - left;
+            if (sliceW >= 60 * scale) {
+              const colUrl = buildPaddedColumnDataUrl(workCanvas, left, sliceW, scaledH, pad);
+              if (colUrl !== "") {
+                columnDataUrls.push(colUrl);
+              }
+            }
+          }
+        }
+
+        const despeckled = despeckleGrayscale3x3(grayState.gray, scaledW, scaledH);
+        const buildVariantDataUrl = function (gray) {
+          writeGrayscaleToRgba(gray, imageData.data);
+          workCtx.putImageData(imageData, 0, 0);
+          return buildPaddedCanvasDataUrl(workCanvas, pad);
+        };
+        const sharpenedDataUrl = buildVariantDataUrl(stretchContrastGrayscale(unsharpMaskGrayscale(despeckled, scaledW, scaledH, 0.65)));
+        const binarizedDataUrl = buildVariantDataUrl(adaptiveThresholdBradleyRoth(despeckled, scaledW, scaledH));
+
+        resolve({
+          fullDataUrl: fullDataUrl,
+          sharpenedDataUrl: sharpenedDataUrl,
+          binarizedDataUrl: binarizedDataUrl,
+          columnDataUrls: columnDataUrls.length >= 2 ? columnDataUrls : [],
+          deskewAngleDeg: deskewAngleDeg,
+          isDarkBackground: grayState.isDarkBackground,
+          width: scaledW,
+          height: scaledH
+        });
+      } catch (err) {
+        reject(err);
+      } finally {
+        grayState = null;
+        if (workCanvas) {
+          workCanvas.width = 0;
+          workCanvas.height = 0;
+        }
+        if (deskewCanvas) {
+          deskewCanvas.width = 0;
+          deskewCanvas.height = 0;
+        }
+        img.onload = null;
+        img.onerror = null;
+        img.src = "";
+      }
+    };
+    img.onerror = function () {
+      img.onload = null;
+      img.onerror = null;
+      img.src = "";
+      reject(new Error("could not load screenshot for OCR"));
+    };
+    img.src = dataUrl;
+  });
+}
+
+// collect line objects from tesseract v5 data whether exposed via data.lines or data.blocks
+function collectOcrLines(data) {
+  if (!data) {
+    return [];
+  }
+  if (Array.isArray(data.lines) && data.lines.length > 0) {
+    return data.lines;
+  }
+  const collected = [];
+  if (Array.isArray(data.blocks)) {
+    for (let b = 0; b < data.blocks.length; b++) {
+      const paras = data.blocks[b] && data.blocks[b].paragraphs;
+      if (!Array.isArray(paras)) {
+        continue;
+      }
+      for (let p = 0; p < paras.length; p++) {
+        const lines = paras[p] && paras[p].lines;
+        if (!Array.isArray(lines)) {
+          continue;
+        }
+        for (let l = 0; l < lines.length; l++) {
+          collected.push(lines[l]);
+        }
+      }
+    }
+  }
+  return collected;
+}
+
+// rebuild ocr lines while inserting " | " across wide horizontal column gaps
+function extractStructuredTextFromOcrData(data) {
+  if (!data) {
+    return "";
+  }
+  const lines = collectOcrLines(data);
+  if (lines.length === 0) {
+    return cleanOcrText(data.text || "");
+  }
+
+  const outLines = [];
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i];
+    if (Array.isArray(line.words) && line.words.length > 0) {
+      let lineHeight = 16;
+      if (line.bbox && typeof line.bbox.y1 === "number" && typeof line.bbox.y0 === "number") {
+        lineHeight = Math.max(10, line.bbox.y1 - line.bbox.y0);
+      }
+      const gapThreshold = Math.max(32, lineHeight * 2.2);
+      let lineStr = "";
+      for (let w = 0; w < line.words.length; w++) {
+        const word = line.words[w];
+        let wordText = "";
+        if (word && word.text) {
+          wordText = String(word.text).trim();
+        }
+        if (wordText === "") {
+          continue;
+        }
+        if (lineStr === "") {
+          lineStr = wordText;
+        } else {
+          const prev = line.words[w - 1];
+          const hasBoxes = prev && prev.bbox && word.bbox && typeof prev.bbox.x1 === "number" && typeof word.bbox.x0 === "number";
+          let gap = 0;
+          if (hasBoxes) {
+            gap = word.bbox.x0 - prev.bbox.x1;
+          }
+          if (gap > gapThreshold) {
+            lineStr = lineStr + " | " + wordText;
+          } else {
+            lineStr = lineStr + " " + wordText;
+          }
+        }
+      }
+      if (lineStr !== "") {
+        outLines.push(lineStr);
+      }
+    } else if (line.text && String(line.text).trim() !== "") {
+      outLines.push(String(line.text).trim());
+    }
+  }
+
+  if (outLines.length > 0) {
+    return cleanOcrText(outLines.join("\n"));
+  }
+  return cleanOcrText(data.text || "");
+}
+
+function cleanOcrText(rawText) {
+  return String(rawText || "")
+    .replace(/\r\n?/g, "\n")
+    .replace(/[\uFF01-\uFF5E]/g, function (ch) {
+      return String.fromCharCode(ch.charCodeAt(0) - 0xFEE0);
+    })
+    .replace(/[\u2010-\u2015\u2212]/g, "-")
+    .replace(/[\u200B-\u200F\u202A-\u202E\u2060\uFEFF\u00AD\uFFFD\x00-\x08\x0B\x0C\x0E-\x1F\x7F]/g, "")
+    .replace(/[\u00A0\u1680\u2000-\u200A\u202F\u205F\u3000]/g, " ")
+    .replace(/@{2,}/g, " ")
+    .replace(/(^|[\s|])@(?=$|[\s|])/gm, "$1")
+    .replace(/(?:[ \t]*:[ \t]*){2,}/g, ": ")
+    .replace(/[ \t]+/g, " ")
+    .replace(/[ \t]*\|[ \t]*/g, " | ")
+    .replace(/^[ \t:;•|]+|[ \t:;•|]+$/gm, "")
+    .replace(/\n{3,}/g, "\n\n")
+    .trim();
+}
+
+// run tesseract ocr on my screenshot to auto-fill the form
+function terminateScreenshotOcrWorker(run) {
+  if (!run.worker && !run.workerCreationPromise) {
+    return Promise.resolve();
+  }
+  if (!run.terminationPromise) {
+    if (run.worker) {
+      run.terminationPromise = Promise.resolve()
+        .then(function () { return run.worker.terminate(); });
+    } else {
+      run.terminationPromise = run.workerCreationPromise.then(
+        function (worker) {
+          run.worker = worker;
+          return worker.terminate();
+        },
+        function () {}
+      );
+    }
+    run.terminationPromise = run.terminationPromise.catch(function (err) {
+      console.error("Could not stop the OCR worker.", err);
+    });
+    screenshotOcrTermination = run.terminationPromise;
+  }
+  return run.terminationPromise;
+}
+
+function cancelScreenshotOcr() {
+  const run = activeScreenshotOcrRun;
+  activeScreenshotOcrRun = null;
+  if (!run) {
+    return screenshotOcrTermination;
+  }
+  run.cancelled = true;
+  return terminateScreenshotOcrWorker(run);
+}
+
+async function runScreenshotOcr() {
+  if (!appState.screenshotDataUrl) {
+    showToast("paste a screenshot first before running ocr.");
+    return;
+  }
+
+  const screenshotDataUrl = appState.screenshotDataUrl;
+  const statusText = document.getElementById("ocr-status-text");
+  const ocrBtn = document.getElementById("run-ocr-btn");
+  const previousTermination = cancelScreenshotOcr();
+  const run = {
+    worker: null,
+    workerCreationPromise: null,
+    terminationPromise: null,
+    cancelled: false
+  };
+  activeScreenshotOcrRun = run;
+
+  if (!window.Tesseract) {
+    if (statusText) {
+      statusText.textContent = "ocr is not available offline. paste copied text with ctrl+v or type the fields directly.";
+    }
+    activeScreenshotOcrRun = null;
+    return;
+  }
+
+  if (ocrBtn) {
+    ocrBtn.disabled = true;
+  }
+  if (statusText) {
+    statusText.textContent = "scanning screenshot with ocr... please wait a moment.";
+  }
+
+  try {
+    await previousTermination;
+    if (activeScreenshotOcrRun !== run) return;
+
+    const prep = await preprocessImageForOcr(screenshotDataUrl);
+    if (activeScreenshotOcrRun !== run) return;
+
+    const usedColumns = Boolean(prep.columnDataUrls && prep.columnDataUrls.length >= 2);
+    const ocrImages = usedColumns ? prep.columnDataUrls : [prep.fullDataUrl];
+    if (typeof window.Tesseract.createWorker === "function") {
+      run.workerCreationPromise = window.Tesseract.createWorker("eng");
+      run.worker = await run.workerCreationPromise;
+      if (activeScreenshotOcrRun !== run) return;
+    }
+
+    // every pass is parsed on its own and merged field by field at the end
+    const extractOptions = { advisorNames: getAdvisorNames() };
+    const passes = [];
+    let confidenceSum = 0;
+    let confidenceCount = 0;
+    let passesRun = 0;
+
+    // returns the recognized text, or null if this scan was cancelled
+    const recognizeText = async function (imageUrl, params) {
+      if (run.worker && typeof run.worker.setParameters === "function") {
+        await run.worker.setParameters(params);
+        if (activeScreenshotOcrRun !== run) return null;
+      }
+      let result;
+      if (run.worker) {
+        result = await run.worker.recognize(imageUrl);
+      } else {
+        result = await window.Tesseract.recognize(imageUrl, "eng");
+      }
+      if (activeScreenshotOcrRun !== run) return null;
+      passesRun += 1;
+      if (!result || !result.data) {
+        return "";
+      }
+      if (typeof result.data.confidence === "number" && isFinite(result.data.confidence)) {
+        confidenceSum += result.data.confidence;
+        confidenceCount += 1;
+      }
+      return extractStructuredTextFromOcrData(result.data);
+    };
+
+    const addPass = function (label, text, options) {
+      const settings = options || {};
+      passes.push({
+        label: label,
+        text: text,
+        isRecovery: Boolean(settings.isRecovery),
+        fields: extractFieldsFromText(text, Object.assign({ preferredNameText: settings.preferredNameText || "" }, extractOptions))
+      });
+    };
+
+    const runPass = async function (label, imageUrl, params, options) {
+      const text = await recognizeText(imageUrl, params);
+      if (text === null) return false;
+      addPass(label, text, options);
+      return true;
+    };
+
+    const missingFields = function () {
+      const status = assessOcrExtraction(mergeExtractedFields(passes));
+      return {
+        vin: !status.hasValidVin,
+        customerNumber: !status.hasCustNum,
+        any: !status.hasValidVin || !status.hasCustNum || !status.hasName || !status.hasPhone
+      };
+    };
+
+    const baseParams = function (psm) {
+      return {
+        tessedit_pageseg_mode: psm,
+        preserve_interword_spaces: "1",
+        user_defined_dpi: "300",
+        tessedit_char_whitelist: OCR_CHAR_WHITELIST
+      };
+    };
+
+    const canSetParameters = Boolean(run.worker && typeof run.worker.setParameters === "function");
+    const pageModes = canSetParameters ? ["6", "11"] : ["6"];
+
+    // Pass 1: clean grayscale image (or split banner columns) with PSM 6 + PSM 11.
+    // columns are pieces of one screenshot, so their text is joined before parsing.
+    const textsByMode = pageModes.map(function () { return []; });
+    for (let i = 0; i < ocrImages.length; i++) {
+      for (let m = 0; m < pageModes.length; m++) {
+        const text = await recognizeText(ocrImages[i], baseParams(pageModes[m]));
+        if (text === null) return;
+        textsByMode[m].push(text);
+      }
+    }
+    for (let m = 0; m < pageModes.length; m++) {
+      const columnTexts = textsByMode[m];
+      addPass("clean, mode " + pageModes[m], columnTexts.join("\n"), {
+        preferredNameText: usedColumns ? columnTexts[columnTexts.length - 1] : ""
+      });
+    }
+
+    // splitting into columns can cut a field in half, so scan the whole image if anything is missing
+    if (usedColumns && missingFields().any) {
+      if (!await runPass("clean, full image", prep.fullDataUrl, baseParams("6"))) return;
+    }
+
+    const avgConfidence = confidenceCount > 0 ? (confidenceSum / confidenceCount) : 100;
+
+    // Pass 2: sharpened, then binarized, for uneven lighting, colored badges, or low-confidence reads
+    if (prep.sharpenedDataUrl && (missingFields().any || avgConfidence < 78)) {
+      if (!await runPass("sharpened", prep.sharpenedDataUrl, baseParams("6"))) return;
+    }
+    if (prep.binarizedDataUrl && (missingFields().any || avgConfidence < 78)) {
+      for (let m = 0; m < pageModes.length; m++) {
+        if (!await runPass("binarized, mode " + pageModes[m], prep.binarizedDataUrl, baseParams(pageModes[m]))) return;
+      }
+    }
+
+    // Pass 3: VIN/ID recovery pass restricted to uppercase alphanumerics and delimiters
+    const missing = missingFields();
+    if (canSetParameters && (missing.vin || missing.customerNumber)) {
+      // the dictionary switches only take effect while tesseract initializes, so setParameters alone ignores them
+      const dictionaryOff = { load_system_dawg: "0", load_freq_dawg: "0" };
+      if (typeof run.worker.reinitialize === "function") {
+        try {
+          await run.worker.reinitialize("eng", 1, dictionaryOff);
+        } catch (err) {
+          console.error("Could not turn the OCR dictionary off.", err);
+        }
+        if (activeScreenshotOcrRun !== run) return;
+      }
+      const okRecovery = await runPass("vin and id recovery", prep.binarizedDataUrl || prep.fullDataUrl, Object.assign({
+        tessedit_pageseg_mode: "11",
+        preserve_interword_spaces: "1",
+        user_defined_dpi: "300",
+        tessedit_char_whitelist: OCR_VIN_ID_WHITELIST
+      }, dictionaryOff), { isRecovery: true });
+      if (!okRecovery) return;
+    }
+
+    applyExtractedFields(mergeExtractedFields(passes), { clearPrevious: true });
+    const rawText = passes.map(function (pass) {
+      return "[" + pass.label + "]\n" + pass.text;
+    }).join("\n\n");
+    setRawOcrText(rawText);
+    if (statusText) {
+      statusText.setAttribute("data-last-ocr", rawText.slice(0, 600));
+      statusText.setAttribute("data-ocr-passes", String(passesRun));
+      statusText.setAttribute("data-ocr-deskew", String(prep.deskewAngleDeg || 0));
+      statusText.textContent = "ocr done \u2014 check fields.";
+    }
+  } catch (err) {
+    if (activeScreenshotOcrRun === run && statusText) {
+      statusText.textContent = "ocr scan encountered an error. you can still copy the screenshot with your email.";
+    }
+    if (activeScreenshotOcrRun === run) {
+      console.error("OCR scan failed.", err);
+    }
+  } finally {
+    await terminateScreenshotOcrWorker(run);
+    if (activeScreenshotOcrRun === run) {
+      activeScreenshotOcrRun = null;
+    }
+    if (activeScreenshotOcrRun === null && !run.cancelled && ocrBtn) {
+      ocrBtn.disabled = false;
+    }
+  }
+}
+
+// show or hide the raw ocr text so misreads are easy to check
+function setRawOcrOpen(isOpen) {
+  const toggle = document.getElementById("raw-ocr-toggle");
+  const panel = document.getElementById("raw-ocr-panel");
+  if (toggle && panel) {
+    toggle.setAttribute("aria-expanded", String(isOpen));
+    panel.classList.toggle("hidden", !isOpen);
+  }
+}
+
+function setRawOcrText(text) {
+  const output = document.getElementById("raw-ocr-text");
+  const toggle = document.getElementById("raw-ocr-toggle");
+  if (output) {
+    output.value = text;
+  }
+  if (toggle) {
+    toggle.disabled = text === "";
+  }
+  if (text === "") {
+    setRawOcrOpen(false);
+  }
+}
+
+// clean up special characters before building html for the clipboard
+function escapeHtml(rawStr) {
+  return rawStr
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;");
+}
+
+// copy both the email text and the screenshot together so i can ctrl+v once in outlook
+async function copyRichEmailWithScreenshot() {
+  const previewBody = document.getElementById("preview-body");
+  let plainText = "";
+  if (previewBody) {
+    plainText = previewBody.value;
+  }
+
+  const htmlParagraphs = escapeHtml(plainText).replace(/\n/g, "<br>");
+  let fullHtml = "<div style=\"font-family: Calibri, Arial, sans-serif; font-size: 11pt;\">" + htmlParagraphs;
+
+  if (appState.screenshotDataUrl !== "") {
+    fullHtml = fullHtml + "<br><br><img src=\"" + appState.screenshotDataUrl + "\" alt=\"Tekion AWP Screenshot\" style=\"max-width: 720px; border: 1px solid #cccccc;\" />";
+  }
+  fullHtml = fullHtml + "</div>";
+
+  try {
+    if (window.ClipboardItem && navigator.clipboard && navigator.clipboard.write) {
+      const htmlBlob = new Blob([fullHtml], { type: "text/html" });
+      const textBlob = new Blob([plainText], { type: "text/plain" });
+      const item = new ClipboardItem({
+        "text/html": htmlBlob,
+        "text/plain": textBlob
+      });
+      await navigator.clipboard.write([item]);
+      showToast("copied rich email + screenshot! press ctrl+v inside outlook email body.");
+      return;
+    }
+  } catch (err) {
+    // if the browser blocks html clipboard, fall back to plain text
+  }
+
+  await navigator.clipboard.writeText(plainText);
+  showToast("copied plain text body to clipboard.");
+}
+
+// reset the screenshot box and action buttons
+function clearScreenshotPreview(statusMessage) {
+  const reader = activeScreenshotFileReader;
+  activeScreenshotFileReader = null;
+  if (reader) {
+    reader.onload = null;
+    reader.onerror = null;
+    reader.onabort = null;
+    if (reader.readyState === FileReader.LOADING) {
+      reader.abort();
+    }
+  }
+  cancelScreenshotOcr();
+  setRawOcrText("");
+  appState.screenshotDataUrl = "";
+  const imgEl = document.getElementById("screenshot-img");
+  const previewWrap = document.getElementById("screenshot-preview-wrap");
+  const placeholder = document.getElementById("paste-placeholder");
+  const ocrBtn = document.getElementById("run-ocr-btn");
+  const clearBtn = document.getElementById("clear-screenshot-btn");
+  const fileInput = document.getElementById("file-upload-input");
+  const statusText = document.getElementById("ocr-status-text");
+
+  if (fileInput) {
+    fileInput.value = "";
+  }
+  if (imgEl) {
+    imgEl.src = "";
+  }
+  if (previewWrap) {
+    previewWrap.classList.add("hidden");
+  }
+  if (placeholder) {
+    placeholder.classList.remove("hidden");
+  }
+  if (ocrBtn) {
+    ocrBtn.disabled = true;
+  }
+  if (clearBtn) {
+    clearBtn.disabled = true;
+  }
+  if (statusText) {
+    statusText.textContent = statusMessage;
+  }
+}
+
+// wipe the form clean when the next customer calls in
+function resetCallForm() {
+  const fieldIds = [
+    "customer-name",
+    "customer-phone",
+    "customer-number",
+    "customer-vin",
+    "custom-notes"
+  ];
+
+  for (let i = 0; i < fieldIds.length; i++) {
+    const el = document.getElementById(fieldIds[i]);
+    if (el) {
+      el.value = "";
+    }
+  }
+
+  appState.selectedServices = [];
+  const serviceButtons = document.querySelectorAll(".service-chip");
+  for (let i = 0; i < serviceButtons.length; i++) {
+    serviceButtons[i].classList.remove("active");
+  }
+
+  clearScreenshotPreview("waiting for paste (ctrl+v)...");
+
+  const vinHelper = document.getElementById("vin-helper-text");
+  if (vinHelper) {
+    vinHelper.textContent = "paste full vin or 7 chars for awp";
+  }
+
+  appState.previewEdited = false;
+  updateEmailPreview();
+  showToast("cleared form for new incoming call.");
+}
+
+// hook up all the buttons and inputs once the page loads
+function initializeDashboardEvents() {
+  loadSavedSettings();
+  if (appState.advisors.length > 0) {
+    selectAdvisorByIndex(0);
+  } else {
+    renderAdvisorPills();
+  }
+  renderSettingsAdvisorList();
+  renderTemplateManagement();
+  renderServiceManagement();
+
+  const sigInput = document.getElementById("signature-input");
+  if (sigInput) {
+    sigInput.value = appState.signature;
+  }
+
+  // switching between price quote, status update, and callback
+  const modeButtons = document.querySelectorAll(".mode-btn");
+  for (let i = 0; i < modeButtons.length; i++) {
+    modeButtons[i].addEventListener("click", function () {
+      const nextMode = modeButtons[i].getAttribute("data-mode");
+      setActiveModeUi(nextMode);
+      const modeTemplates = getTemplatesForMode(nextMode);
+      appState.activeTemplateId = "";
+      if (modeTemplates.length > 0) {
+        appState.activeTemplateId = modeTemplates[0].id;
+      }
+      appState.previewEdited = false;
+      renderTemplateVariationPills();
+      updateEmailPreview();
+    });
+  }
+
+  const serviceSearch = document.getElementById("service-search");
+  if (serviceSearch) serviceSearch.addEventListener("input", renderServiceChips);
+
+  const rawOcrToggle = document.getElementById("raw-ocr-toggle");
+  if (rawOcrToggle) {
+    rawOcrToggle.addEventListener("click", function () {
+      setRawOcrOpen(rawOcrToggle.getAttribute("aria-expanded") !== "true");
+    });
+  }
+  const copyRawOcrBtn = document.getElementById("copy-raw-ocr-btn");
+  if (copyRawOcrBtn) {
+    copyRawOcrBtn.addEventListener("click", async function () {
+      await navigator.clipboard.writeText(document.getElementById("raw-ocr-text").value);
+      showToast("copied raw ocr text.");
+    });
+  }
+
+  const quickAddAdvisorBtn = document.getElementById("quick-add-advisor-btn");
+  if (quickAddAdvisorBtn) {
+    quickAddAdvisorBtn.addEventListener("click", function () {
+      const nameEl = document.getElementById("advisor-name-input");
+      if (nameEl) {
+        addOrSelectAdvisorByName(nameEl.value);
+      }
+    });
+  }
+
+  const saveTemplateBtn = document.getElementById("save-template-btn");
+  if (saveTemplateBtn) saveTemplateBtn.addEventListener("click", function () {
+    const active = getActiveTemplate();
+    const template = {
+      id: "",
+      mode: appState.mode,
+      name: "",
+      subject: makeReusableTemplateText(document.getElementById("preview-subject").value, true),
+      body: makeReusableTemplateText(document.getElementById("preview-body").value, false)
+    };
+    if (active) {
+      template.id = active.id;
+      template.mode = inferTemplateMode(active);
+      template.name = active.name;
+    }
+    openTemplateEditor(template, { closeModalOnSave: true });
+  });
+  const newTemplateBtn = document.getElementById("new-template-btn");
+  if (newTemplateBtn) newTemplateBtn.addEventListener("click", function () {
+    openTemplateEditor({ id: "", mode: appState.mode, name: "", subject: "", body: "" });
+  });
+  const templateListSearch = document.getElementById("settings-template-search");
+  if (templateListSearch) templateListSearch.addEventListener("input", renderSettingsTemplateList);
+  const serviceListSearch = document.getElementById("settings-service-search");
+  if (serviceListSearch) serviceListSearch.addEventListener("input", renderSettingsServiceList);
+
+  function persistTemplateFromEditor(forceNew) {
+    const name = document.getElementById("template-name-input").value.trim();
+    if (!name) { showToast("enter a template name."); return; }
+    const modeSelect = document.getElementById("template-mode-input");
+    let mode = appState.mode || "quote";
+    if (modeSelect) {
+      mode = modeSelect.value;
+    }
+    const useExistingId = !forceNew && appState.editingTemplateId;
+    const template = {
+      id: "template-" + Date.now(),
+      mode: mode,
+      name: name,
+      subject: document.getElementById("template-subject-input").value,
+      body: document.getElementById("template-body-input").value
+    };
+    if (useExistingId) {
+      template.id = appState.editingTemplateId;
+    }
+    let existing = -1;
+    if (useExistingId) {
+      existing = appState.templates.findIndex(function (item) { return item.id === template.id; });
+    }
+    if (existing === -1) appState.templates.push(template);
+    else appState.templates[existing] = template;
+    setActiveModeUi(mode);
+    appState.activeTemplateId = template.id;
+    appState.previewEdited = false;
+    saveSettingsToStorage();
+    document.getElementById("template-editor").classList.add("hidden");
+    if (appState.closeModalAfterTemplateSave) {
+      const settingsModalEl = document.getElementById("settings-modal");
+      if (settingsModalEl) settingsModalEl.classList.add("hidden");
+      appState.closeModalAfterTemplateSave = false;
+    }
+    renderTemplateManagement();
+    updateEmailPreview();
+    showToast("saved template: " + name + ".");
+  }
+
+  const saveTemplateEditorBtn = document.getElementById("save-template-editor-btn");
+  if (saveTemplateEditorBtn) saveTemplateEditorBtn.addEventListener("click", function () {
+    persistTemplateFromEditor(false);
+  });
+  const saveAsNewTemplateBtn = document.getElementById("save-as-new-template-btn");
+  if (saveAsNewTemplateBtn) saveAsNewTemplateBtn.addEventListener("click", function () {
+    persistTemplateFromEditor(true);
+  });
+  const cancelTemplateEditorBtn = document.getElementById("cancel-template-editor-btn");
+  if (cancelTemplateEditorBtn) cancelTemplateEditorBtn.addEventListener("click", function () {
+    document.getElementById("template-editor").classList.add("hidden");
+    if (appState.closeModalAfterTemplateSave) {
+      const settingsModalEl = document.getElementById("settings-modal");
+      if (settingsModalEl) settingsModalEl.classList.add("hidden");
+      appState.closeModalAfterTemplateSave = false;
+    }
+  });
+  const addServiceBtn = document.getElementById("add-service-btn");
+  if (addServiceBtn) addServiceBtn.addEventListener("click", function () {
+    const nameInput = document.getElementById("new-service-name");
+    const categoryInput = document.getElementById("new-service-category");
+    const name = nameInput.value.trim();
+    if (!name) { showToast("enter a service or problem."); return; }
+    const category = categoryInput.value.trim() || "Other";
+    if (!appState.categories.includes(category)) appState.categories.push(category);
+    appState.services.push({ name: name, category: category });
+    nameInput.value = "";
+    categoryInput.value = "";
+    saveSettingsToStorage();
+    renderServiceManagement();
+    renderTemplateManagement();
+    showToast("added service or problem: " + name + ".");
+  });
+  const addCategoryBtn = document.getElementById("add-category-btn");
+  if (addCategoryBtn) addCategoryBtn.addEventListener("click", function () {
+    const input = document.getElementById("new-category-name");
+    const category = input.value.trim();
+    if (!category) { showToast("enter a category name."); return; }
+    if (!appState.categories.some(function (item) { return item.toLowerCase() === category.toLowerCase(); })) appState.categories.push(category);
+    input.value = "";
+    saveSettingsToStorage();
+    renderTemplateManagement();
+    showToast("added category: " + category + ".");
+  });
+
+  // update the email preview whenever i type in any text box
+  const liveFieldIds = [
+    "advisor-name-input",
+    "customer-name",
+    "customer-phone",
+    "customer-number",
+    "customer-vin",
+    "custom-notes"
+  ];
+
+  for (let i = 0; i < liveFieldIds.length; i++) {
+    const inputEl = document.getElementById(liveFieldIds[i]);
+    if (inputEl) {
+      inputEl.addEventListener("input", function () {
+        appState.previewEdited = false;
+        if (liveFieldIds[i] === "customer-vin") {
+          const last7 = extractLast7Vin(inputEl.value);
+          const helper = document.getElementById("vin-helper-text");
+          if (helper) {
+            if (last7.length > 0) {
+              helper.textContent = "awp last 7 digits: " + last7;
+            } else {
+              helper.textContent = "paste full vin or 7 chars for awp";
+            }
+          }
+        }
+        updateEmailPreview();
+      });
+    }
+  }
+
+  ["preview-subject", "preview-body"].forEach(function (id) {
+    const input = document.getElementById(id);
+    if (input) input.addEventListener("input", function () { appState.previewEdited = true; });
+  });
+
+  // auto-split variable-length customer # when pasted or typed onto the customer name box
+  const customerNameInput = document.getElementById("customer-name");
+  if (customerNameInput) {
+    const splitNameField = function () {
+      const parsed = splitNameAndCustomerNumber(customerNameInput.value, { isLabeled: true });
+      if (parsed.customerNumber !== "") {
+        customerNameInput.value = parsed.name;
+        const custNumEl = document.getElementById("customer-number");
+        if (custNumEl) {
+          custNumEl.value = parsed.customerNumber;
+        }
+        updateEmailPreview();
+        showToast("isolated customer # " + parsed.customerNumber + " from name.");
+      }
+    };
+    customerNameInput.addEventListener("blur", splitNameField);
+    customerNameInput.addEventListener("paste", function () {
+      setTimeout(splitNameField, 0);
+    });
+  }
+
+  // clean brackets, spaces, or # pasted directly into the customer # box
+  const customerNumberInput = document.getElementById("customer-number");
+  if (customerNumberInput) {
+    const normalizeCustomerNumberField = function () {
+      const cleaned = cleanCustomerNumberToken(customerNumberInput.value);
+      if (cleaned !== "") {
+        customerNumberInput.value = cleaned;
+        updateEmailPreview();
+      }
+    };
+    customerNumberInput.addEventListener("blur", normalizeCustomerNumberField);
+    customerNumberInput.addEventListener("paste", function () {
+      setTimeout(normalizeCustomerNumberField, 0);
+    });
+  }
+
+  // auto-format raw or bracketed phone numbers typed or pasted into phone box
+  const customerPhoneInput = document.getElementById("customer-phone");
+  if (customerPhoneInput) {
+    const normalizePhoneField = function () {
+      const formatted = formatPhoneNumber(customerPhoneInput.value);
+      if (formatted !== "") {
+        customerPhoneInput.value = formatted;
+        updateEmailPreview();
+      }
+    };
+    customerPhoneInput.addEventListener("blur", normalizePhoneField);
+    customerPhoneInput.addEventListener("paste", function () {
+      setTimeout(normalizePhoneField, 0);
+    });
+  }
+
+  // clean up hyphens/spaces/ocr lookalikes pasted into the vin box
+  const customerVinInput = document.getElementById("customer-vin");
+  if (customerVinInput) {
+    const normalizeVinField = function () {
+      const cleaned = normalizeVinCandidate(customerVinInput.value, true);
+      if (cleaned !== "") {
+        customerVinInput.value = cleaned;
+        const helper = document.getElementById("vin-helper-text");
+        if (helper) {
+          helper.textContent = "awp last 7 digits: " + extractLast7Vin(cleaned);
+        }
+        updateEmailPreview();
+      }
+    };
+    customerVinInput.addEventListener("blur", normalizeVinField);
+    customerVinInput.addEventListener("paste", function () {
+      setTimeout(normalizeVinField, 0);
+    });
+  }
+
+  // button to copy just the last 7 of the vin for awp
+  const copyLast7Btn = document.getElementById("copy-last7-btn");
+  if (copyLast7Btn) {
+    copyLast7Btn.addEventListener("click", async function () {
+      const vinEl = document.getElementById("customer-vin");
+      if (!vinEl || vinEl.value.trim() === "") {
+        showToast("enter a vin first to copy last 7 digits.");
+        return;
+      }
+      const last7 = extractLast7Vin(vinEl.value);
+      await navigator.clipboard.writeText(last7);
+      showToast("copied last 7 vin (" + last7 + ") for awp!");
+    });
+  }
+
+  // listen for ctrl+v anywhere on the page to grab screenshots or pasted tekion text
+  window.addEventListener("paste", function (event) {
+    if (!event.clipboardData) {
+      return;
+    }
+    const items = event.clipboardData.items;
+    if (items) {
+      for (let i = 0; i < items.length; i++) {
+        if (items[i].type.indexOf("image") !== -1) {
+          const blob = items[i].getAsFile();
+          handleScreenshotBlob(blob);
+          event.preventDefault();
+          return;
+        }
+      }
+    }
+
+    // if pasting plain text outside an input box, extract customer fields right away
+    const activeEl = document.activeElement;
+    let isTypingField = false;
+    if (activeEl) {
+      const tag = activeEl.tagName;
+      if (tag === "INPUT" || tag === "TEXTAREA") {
+        isTypingField = true;
+      }
+    }
+    if (!isTypingField) {
+      const pastedText = event.clipboardData.getData("text/plain");
+      if (pastedText && pastedText.trim() !== "") {
+        parseTekionOrAwpText(pastedText);
+        event.preventDefault();
+      }
+    }
+  });
+
+  // manual image upload if i pick a file instead of pasting
+  const fileUploadInput = document.getElementById("file-upload-input");
+  if (fileUploadInput) {
+    fileUploadInput.addEventListener("change", function (event) {
+      if (event.target.files && event.target.files[0]) {
+        handleScreenshotBlob(event.target.files[0]);
+      }
+    });
+  }
+
+  // ocr scan and remove screenshot buttons
+  const runOcrBtn = document.getElementById("run-ocr-btn");
+  if (runOcrBtn) {
+    runOcrBtn.addEventListener("click", function () {
+      runScreenshotOcr();
+    });
+  }
+
+  const clearScreenshotBtn = document.getElementById("clear-screenshot-btn");
+  if (clearScreenshotBtn) {
+    clearScreenshotBtn.addEventListener("click", function () {
+      clearScreenshotPreview("screenshot removed.");
+    });
+  }
+
+  // buttons for copying subject line, body, and opening mailto
+  const copySubjectBtn = document.getElementById("copy-subject-btn");
+  if (copySubjectBtn) {
+    copySubjectBtn.addEventListener("click", async function () {
+      const subjEl = document.getElementById("preview-subject");
+      if (subjEl) {
+        await navigator.clipboard.writeText(subjEl.value);
+        showToast("copied subject line to clipboard!");
+      }
+    });
+  }
+
+  const copyRichBtn = document.getElementById("copy-rich-email-btn");
+  if (copyRichBtn) {
+    copyRichBtn.addEventListener("click", function () {
+      copyRichEmailWithScreenshot();
+    });
+  }
+
+  const copyPlainBtn = document.getElementById("copy-plain-body-btn");
+  if (copyPlainBtn) {
+    copyPlainBtn.addEventListener("click", async function () {
+      const bodyEl = document.getElementById("preview-body");
+      if (bodyEl) {
+        await navigator.clipboard.writeText(bodyEl.value);
+        showToast("copied plain email body to clipboard.");
+      }
+    });
+  }
+
+  const openMailtoBtn = document.getElementById("open-mailto-btn");
+  if (openMailtoBtn) {
+    openMailtoBtn.addEventListener("click", function () {
+      const subjEl = document.getElementById("preview-subject");
+      const bodyEl = document.getElementById("preview-body");
+
+      let subject = "";
+      if (subjEl) {
+        subject = encodeURIComponent(subjEl.value);
+      }
+      let body = "";
+      if (bodyEl) {
+        body = encodeURIComponent(bodyEl.value);
+      }
+
+      const mailtoUrl = "mailto:?subject=" + subject + "&body=" + body;
+      window.location.href = mailtoUrl;
+      showToast("opened default mail client. press ctrl+v in body if pasting screenshot.");
+    });
+  }
+
+  // toggle between dark mode and light mode
+  const themeToggleBtn = document.getElementById("theme-toggle-btn");
+  if (themeToggleBtn) {
+    themeToggleBtn.addEventListener("click", function () {
+      const isLight = document.body.classList.contains("light-theme");
+      if (isLight) {
+        document.body.classList.remove("light-theme");
+        document.body.classList.add("dark-theme");
+        themeToggleBtn.textContent = "light mode";
+        localStorage.setItem(STORAGE_KEYS.THEME, "dark");
+      } else {
+        document.body.classList.remove("dark-theme");
+        document.body.classList.add("light-theme");
+        themeToggleBtn.textContent = "dark mode";
+        localStorage.setItem(STORAGE_KEYS.THEME, "light");
+      }
+    });
+  }
+
+  // open and close the advisor settings popup
+  const manageAdvisorsBtn = document.getElementById("manage-advisors-btn");
+  const closeSettingsBtn = document.getElementById("close-settings-btn");
+  const settingsModal = document.getElementById("settings-modal");
+
+  if (manageAdvisorsBtn && settingsModal) {
+    manageAdvisorsBtn.addEventListener("click", function () {
+      settingsModal.classList.remove("hidden");
+    });
+  }
+
+  if (closeSettingsBtn && settingsModal) {
+    closeSettingsBtn.addEventListener("click", function () {
+      if (sigInput) {
+        appState.signature = sigInput.value;
+      }
+      saveSettingsToStorage();
+      updateEmailPreview();
+      settingsModal.classList.add("hidden");
+      showToast("saved advisor directory and signature settings.");
+    });
+  }
+
+  // add a new advisor to my saved list
+  const addAdvisorBtn = document.getElementById("add-advisor-btn");
+  if (addAdvisorBtn) {
+    addAdvisorBtn.addEventListener("click", function () {
+      const nameEl = document.getElementById("new-advisor-name");
+      if (!nameEl) {
+        return;
+      }
+      if (addOrSelectAdvisorByName(nameEl.value)) {
+        nameEl.value = "";
+      }
+    });
+  }
+
+  // export portable advisors.json backup file
+  const exportConfigBtn = document.getElementById("export-config-btn");
+  if (exportConfigBtn) {
+    exportConfigBtn.addEventListener("click", function () {
+      const payload = JSON.stringify(buildConfigPayload(), null, 2);
+      const blob = new Blob([payload], { type: "application/json" });
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement("a");
+      link.href = url;
+      link.download = "advisors.json";
+      document.body.appendChild(link);
+      link.click();
+      document.body.removeChild(link);
+      URL.revokeObjectURL(url);
+      showToast("exported advisors.json config file.");
+    });
+  }
+
+  // save portable advisors-config.js directly to usb for direct file:// index.html fallback
+  const exportJsConfigBtn = document.getElementById("export-js-config-btn");
+  if (exportJsConfigBtn) {
+    exportJsConfigBtn.addEventListener("click", async function () {
+      const jsContent = "// portable usb config loaded directly when double-clicking index.html over file://\r\n" +
+        "window.USB_SAVED_CONFIG = " + JSON.stringify(buildConfigPayload(), null, 2) + ";\r\n";
+
+      if (window.showSaveFilePicker) {
+        try {
+          const handle = await window.showSaveFilePicker({
+            suggestedName: "advisors-config.js",
+            types: [{ description: "JavaScript Config", accept: { "application/javascript": [".js"] } }]
+          });
+          const writable = await handle.createWritable();
+          await writable.write(jsContent);
+          await writable.close();
+          showToast("saved advisors-config.js directly!");
+          return;
+        } catch (err) {
+          if (err && err.name === "AbortError") {
+            return;
+          }
+        }
+      }
+
+      const blob = new Blob([jsContent], { type: "application/javascript" });
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement("a");
+      link.href = url;
+      link.download = "advisors-config.js";
+      document.body.appendChild(link);
+      link.click();
+      document.body.removeChild(link);
+      URL.revokeObjectURL(url);
+      showToast("downloaded advisors-config.js — copy it to your usb folder.");
+    });
+  }
+
+  // import portable advisors.json backup file
+  const importConfigInput = document.getElementById("import-config-input");
+  if (importConfigInput) {
+    importConfigInput.addEventListener("change", function (event) {
+      if (!event.target.files || !event.target.files[0]) {
+        return;
+      }
+      const file = event.target.files[0];
+      const reader = new FileReader();
+      reader.onload = function (loadEvent) {
+        try {
+          const parsed = JSON.parse(loadEvent.target.result);
+          if (applyConfigObject(parsed)) {
+            if (sigInput) {
+              sigInput.value = appState.signature;
+            }
+            saveSettingsToStorage();
+            renderAdvisorPills();
+            renderSettingsAdvisorList();
+            renderTemplateManagement();
+            renderServiceManagement();
+            updateEmailPreview();
+            showToast("imported portable config successfully.");
+          }
+        } catch (err) {
+          showToast("could not parse json config file.");
+        }
+        importConfigInput.value = "";
+      };
+      reader.readAsText(file);
+    });
+  }
+
+  // reset button and alt+r shortcut for when a new call comes in
+  const resetBtn = document.getElementById("reset-form-btn");
+  if (resetBtn) {
+    resetBtn.addEventListener("click", function () {
+      resetCallForm();
+    });
+  }
+
+  window.addEventListener("keydown", function (event) {
+    if (event.altKey && (event.key === "r" || event.key === "R")) {
+      event.preventDefault();
+      resetCallForm();
+    }
+  });
+
+  updateEmailPreview();
+  syncConfigFromUsbServer();
+}
+
+document.addEventListener("DOMContentLoaded", initializeDashboardEvents);

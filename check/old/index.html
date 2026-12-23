@@ -1,0 +1,303 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Workslacker</title>
+  <link rel="stylesheet" href="style.css" />
+  <!-- tesseract ocr so i can scan my tekion screenshots -->
+  <script src="https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js" defer></script>
+  <script src="advisors-config.js"></script>
+  <script src="app.js" defer></script>
+</head>
+<body class="dark-theme">
+  <header class="topbar">
+    <p class="subtitle">paste screenshot &bull; pick advisor &bull; copy email</p>
+
+    <div class="header-actions">
+      <button id="theme-toggle-btn" class="btn btn-secondary" type="button">
+        light mode
+      </button>
+      <button id="manage-advisors-btn" class="btn btn-secondary" type="button">
+        advisors &amp; templates
+      </button>
+      <button id="reset-form-btn" class="btn btn-danger" type="button" title="shortcut: alt + r">
+        reset
+      </button>
+    </div>
+  </header>
+
+  <main class="dashboard-grid">
+    <!-- column 1: paste screenshot / text first, then auto-filled customer fields -->
+    <section class="panel">
+      <div class="card paste-card">
+        <div class="card-header">
+          <h2>1. paste info</h2>
+        </div>
+
+        <div id="paste-zone" class="paste-zone compact-paste" tabindex="0">
+          <div id="paste-placeholder" class="paste-placeholder compact-placeholder">
+            <p class="paste-title">press <strong>ctrl + v</strong> to paste a screenshot or copied text</p>
+            <p class="paste-desc">fills in name, customer #, phone, and vin from tekion or awp</p>
+            <label for="file-upload-input" class="btn btn-secondary btn-small">
+              choose image file
+            </label>
+            <input type="file" id="file-upload-input" accept="image/*" hidden />
+          </div>
+
+          <div id="screenshot-preview-wrap" class="screenshot-preview-wrap hidden">
+            <img id="screenshot-img" alt="pasted tekion or awp screenshot" />
+          </div>
+        </div>
+
+        <div class="screenshot-toolbar">
+          <div id="ocr-status-box" class="ocr-status-box">
+            <span id="ocr-status-text">waiting for paste (ctrl+v)...</span>
+          </div>
+          <div class="screenshot-btns">
+            <button type="button" id="raw-ocr-toggle" class="btn btn-secondary btn-small" aria-expanded="false" aria-controls="raw-ocr-panel" disabled>
+              raw ocr
+            </button>
+            <button type="button" id="run-ocr-btn" class="btn btn-secondary btn-small" disabled>
+              re-scan
+            </button>
+            <button type="button" id="clear-screenshot-btn" class="btn btn-secondary btn-small" disabled>
+              clear
+            </button>
+          </div>
+        </div>
+
+        <div id="raw-ocr-panel" class="raw-ocr-panel hidden">
+          <textarea id="raw-ocr-text" rows="6" readonly aria-label="raw ocr text"></textarea>
+          <button type="button" id="copy-raw-ocr-btn" class="btn btn-secondary btn-small">copy raw ocr</button>
+        </div>
+      </div>
+
+      <div class="card grow-card">
+        <div class="card-header">
+          <h2>2. customer &amp; vehicle</h2>
+        </div>
+
+        <div class="form-grid">
+          <div class="field-group">
+            <label for="customer-name">name</label>
+            <input type="text" id="customer-name" placeholder="e.g. John Smith" autocomplete="off" />
+          </div>
+
+          <div class="field-group">
+            <label for="customer-number">customer #</label>
+            <input type="text" id="customer-number" placeholder="e.g. 482910 or 48-2910" autocomplete="off" />
+          </div>
+
+          <div class="field-group">
+            <label for="customer-phone">phone</label>
+            <input type="text" id="customer-phone" placeholder="e.g. 6045550199 or 604-555-0199" autocomplete="off" />
+          </div>
+
+          <div class="field-group field-wide">
+            <label for="customer-vin">vin</label>
+            <div class="input-with-action">
+              <input type="text" id="customer-vin" class="vin-input" placeholder="17 characters, or last 7" autocomplete="off" spellcheck="false" />
+              <button type="button" id="copy-last7-btn" class="btn btn-accent btn-small" title="copy last 7 for awp">
+                last 7
+              </button>
+            </div>
+            <small id="vin-helper-text" class="helper-text">paste full vin or 7 chars for awp</small>
+          </div>
+        </div>
+
+        <div class="field-group notes-group">
+          <label for="custom-notes" id="custom-notes-label">notes</label>
+          <textarea id="custom-notes" rows="4" placeholder="type customer's issue, symptoms, mileage, or quote request..."></textarea>
+        </div>
+      </div>
+    </section>
+
+    <!-- column 2: service advisor, templates, and problem / request -->
+    <section class="panel">
+      <div class="card">
+        <div class="card-header">
+          <h2>3. advisor &amp; template</h2>
+        </div>
+
+        <div class="mode-toggle" role="group" aria-label="email mode selector">
+          <button type="button" class="mode-btn active" data-mode="quote">
+            price quote
+          </button>
+          <button type="button" class="mode-btn" data-mode="status">
+            status update
+          </button>
+          <button type="button" class="mode-btn" data-mode="callback">
+            callback
+          </button>
+        </div>
+
+        <div class="field-group template-toolbar">
+          <span class="field-label">saved templates</span>
+          <div id="template-variation-pills" class="chip-container"></div>
+        </div>
+
+        <div class="field-group">
+          <label for="advisor-name-input">service advisor</label>
+          <div id="advisor-pills" class="chip-container advisor-chips"></div>
+          <div class="input-with-action">
+            <input type="text" id="advisor-name-input" placeholder="type advisor name or add new..." autocomplete="off" />
+            <button type="button" id="quick-add-advisor-btn" class="btn btn-accent btn-small">+ add</button>
+          </div>
+        </div>
+      </div>
+
+      <div class="card grow-card">
+        <div class="card-header">
+          <h2>4. services &amp; concerns</h2>
+        </div>
+
+        <div id="service-chips-wrapper" class="field-group services-group">
+          <input type="search" id="service-search" placeholder="search services..." aria-label="search quick services and concerns" autocomplete="off" />
+          <div id="service-chips" class="chip-container service-chips"></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- column 3: ready-to-send email & one-click copy buttons -->
+    <section class="panel">
+      <div class="card full-height-card">
+        <div class="card-header">
+          <h2>5. email</h2>
+        </div>
+
+        <div class="preview-meta-grid">
+          <div class="field-group">
+            <label for="preview-subject">subject</label>
+            <div class="input-with-action">
+              <input type="text" id="preview-subject" />
+              <button type="button" id="copy-subject-btn" class="btn btn-accent btn-small">
+                copy subject
+              </button>
+            </div>
+          </div>
+        </div>
+
+        <div class="field-group grow-group">
+          <label for="preview-body">email body</label>
+          <textarea id="preview-body" rows="10"></textarea>
+        </div>
+
+        <div class="dispatch-buttons">
+          <button type="button" id="save-template-btn" class="btn btn-secondary">save template</button>
+          <div class="dispatch-row-secondary">
+            <button type="button" id="copy-plain-body-btn" class="btn btn-primary btn-large">
+              copy email body
+            </button>
+            <button type="button" id="copy-rich-email-btn" class="btn btn-accent btn-large">
+              copy body + screenshot
+            </button>
+          </div>
+          <button type="button" id="open-mailto-btn" class="btn btn-secondary">
+            open in email client (mailto:)
+          </button>
+        </div>
+
+        <div id="toast-message" class="toast-message" role="status" aria-live="polite">
+          ready for paste or call.
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <!-- popup modal where i edit my advisor list, templates, and sign-off -->
+  <div id="settings-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="settings-title">
+    <div class="modal-card">
+      <div class="card-header">
+        <h2 id="settings-title">advisors, templates &amp; settings</h2>
+        <button type="button" id="close-settings-btn" class="btn btn-secondary">close</button>
+      </div>
+
+      <div class="modal-body">
+        <section class="settings-section" id="settings-templates-section">
+          <div class="settings-section-heading">
+            <div><h3>email templates</h3><p>save 2&ndash;3 variations per update type (synced to your usb config)</p></div>
+            <button type="button" id="new-template-btn" class="btn btn-accent">new template</button>
+          </div>
+          <input type="search" id="settings-template-search" placeholder="search saved templates..." autocomplete="off" />
+          <div id="settings-template-list" class="settings-list"></div>
+          <div id="template-editor" class="template-editor hidden">
+            <div class="template-editor-grid">
+              <div class="field-group"><label for="template-name-input">template name</label><input type="text" id="template-name-input" placeholder="e.g. Parts ETA Follow-up" /></div>
+              <div class="field-group">
+                <label for="template-mode-input">update type</label>
+                <select id="template-mode-input">
+                  <option value="quote">Price Quote</option>
+                  <option value="status">Status Update</option>
+                  <option value="callback">Callback</option>
+                </select>
+              </div>
+            </div>
+            <div class="field-group"><label for="template-subject-input">subject</label><input type="text" id="template-subject-input" /></div>
+            <div class="field-group"><label for="template-body-input">email body</label><textarea id="template-body-input" rows="10"></textarea></div>
+            <small class="helper-text">placeholders: {{customerName}}, {{customerNumber}}, {{customerNumberLine}}, {{customerPhone}}, {{vin}}, {{advisorName}}, {{serviceDetails}}, {{customerAndNumber}}, {{signature}}</small>
+            <div class="template-editor-actions"><button type="button" id="save-template-editor-btn" class="btn btn-primary">save template</button><button type="button" id="save-as-new-template-btn" class="btn btn-secondary hidden">save as new</button><button type="button" id="cancel-template-editor-btn" class="btn btn-secondary">cancel</button></div>
+          </div>
+        </section>
+
+        <hr class="divider" />
+
+        <section class="settings-section">
+          <div class="settings-section-heading"><div><h3>services &amp; problems</h3><p>manage the quick picks shown on the call form</p></div></div>
+          <input type="search" id="settings-service-search" placeholder="search services and problems..." autocomplete="off" />
+          <div id="settings-service-list" class="settings-list"></div>
+          <div class="add-service-row">
+            <input type="text" id="new-service-name" placeholder="service or problem" />
+            <input type="text" id="new-service-category" list="category-options" placeholder="category" />
+            <datalist id="category-options"></datalist>
+            <button type="button" id="add-service-btn" class="btn btn-accent">add</button>
+          </div>
+        </section>
+
+        <section class="settings-section">
+          <div class="settings-section-heading"><div><h3>categories</h3><p>organize services and customer concerns</p></div></div>
+          <div id="settings-category-list" class="settings-list"></div>
+          <div class="add-category-row"><input type="text" id="new-category-name" placeholder="new category" /><button type="button" id="add-category-btn" class="btn btn-accent">add category</button></div>
+        </section>
+
+        <hr class="divider" />
+        <div class="field-group">
+          <label for="signature-input">thank-you sign-off</label>
+          <textarea id="signature-input" rows="3" placeholder="Optional sign-off (leave blank if Outlook adds your signature)"></textarea>
+        </div>
+
+        <hr class="divider" />
+
+        <div class="field-group" id="settings-advisors-section">
+          <label>saved service advisors (advisors.json)</label>
+          <div id="settings-advisor-list" class="settings-advisor-list"></div>
+
+          <div class="add-advisor-row">
+            <input type="text" id="new-advisor-name" placeholder="advisor name (e.g. David Kung)" />
+            <button type="button" id="add-advisor-btn" class="btn btn-accent">add advisor</button>
+          </div>
+        </div>
+
+        <hr class="divider" />
+
+        <div class="field-group">
+          <label>portable backup (usb / browser fallback)</label>
+          <div class="settings-config-actions">
+            <button type="button" id="export-config-btn" class="btn btn-secondary">
+              export advisors.json
+            </button>
+            <button type="button" id="export-js-config-btn" class="btn btn-secondary">
+              save advisors-config.js
+            </button>
+            <label for="import-config-input" class="btn btn-secondary file-label-inline">
+              import advisors.json
+            </label>
+            <input type="file" id="import-config-input" accept=".json,application/json" hidden />
+          </div>
+          <small id="usb-sync-status" class="helper-text">saving changes updates advisors.json and advisors-config.js when launched via workslacker.bat.</small>
+        </div>
+      </div>
+    </div>
+  </div>
+</body>
+</html>

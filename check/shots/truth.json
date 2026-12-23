@@ -1,0 +1,104 @@
+{
+ "banner": {
+  "name": "Marcus Whitfield",
+  "customerNumber": "48291",
+  "phone": "778-555-0188",
+  "vin": "5UXCR6C07L9B12345"
+ },
+ "snip-card": {
+  "name": "Harold Jensen",
+  "customerNumber": "90218",
+  "phone": "236-555-0163",
+  "vin": "WBA3A5C50DF123456"
+ },
+ "snip-dark": {
+  "name": "Priya Raman",
+  "customerNumber": "120447",
+  "phone": "604-555-0117",
+  "vin": "WMWXP7C5XH2A48213"
+ },
+ "snip-tilted": {
+  "name": "Oliver Grant",
+  "customerNumber": "2045871",
+  "phone": "778-555-0121",
+  "vin": "1HGCM82633A004352"
+ },
+ "snip-faded": {
+  "name": "Marcus Whitfield",
+  "customerNumber": "48291",
+  "phone": "778-555-0188",
+  "vin": "5UXCR6C07L9B12345"
+ },
+ "full1080-dark": {
+  "name": "Marcus Whitfield",
+  "customerNumber": "48291",
+  "phone": "778-555-0188",
+  "vin": "5UXCR6C07L9B12345"
+ },
+ "snip-header": {
+  "name": "Harold Jensen",
+  "customerNumber": "90218",
+  "phone": "236-555-0163",
+  "vin": "WBA3A5C50DF123456"
+ },
+ "snip-small": {
+  "name": "Mei Tanaka",
+  "customerNumber": "66310",
+  "phone": "604-555-0175",
+  "vin": "3MW5R1J0XM8B10000"
+ },
+ "full1080-nophone": {
+  "name": "Harold Jensen",
+  "customerNumber": "90218",
+  "phone": "",
+  "vin": "WBA3A5C50DF123456"
+ },
+ "full1440-light": {
+  "name": "Priya Raman",
+  "customerNumber": "120447",
+  "phone": "604-555-0117",
+  "vin": "WMWXP7C5XH2A48213"
+ },
+ "full4k-150": {
+  "name": "Coni Farrell",
+  "customerNumber": "735104",
+  "phone": "604-555-0142",
+  "vin": "WBA8E9G54GNU12345"
+ },
+ "ultrawide": {
+  "name": "Oliver Grant",
+  "customerNumber": "2045871",
+  "phone": "778-555-0121",
+  "vin": "1HGCM82633A004352"
+ },
+ "full1080-bottom": {
+  "name": "Mei Tanaka",
+  "customerNumber": "66310",
+  "phone": "604-555-0175",
+  "vin": "3MW5R1J0XM8B10000"
+ },
+ "full4k-100": {
+  "name": "Harold Jensen",
+  "customerNumber": "90218",
+  "phone": "236-555-0163",
+  "vin": "WBA3A5C50DF123456"
+ },
+ "snip-badge": {
+  "name": "Mei Tanaka",
+  "customerNumber": "66310",
+  "phone": "604-555-0175",
+  "vin": "3MW5R1J0XM8B10000"
+ },
+ "snip-nonumber": {
+  "name": "Coni Farrell",
+  "customerNumber": "",
+  "phone": "604-555-0142",
+  "vin": "WBA8E9G54GNU12345"
+ },
+ "full1080-light": {
+  "name": "Coni Farrell",
+  "customerNumber": "735104",
+  "phone": "604-555-0142",
+  "vin": "WBA8E9G54GNU12345"
+ }
+}
