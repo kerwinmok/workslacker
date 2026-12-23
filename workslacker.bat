@@ -146,7 +146,8 @@ function Get-SavedPort {
 function New-HttpResponse {
   param([string]$Status, [string]$ContentType, [byte[]]$Body, [switch]$AnyOrigin)
 
-  $accessHeaders = ""
+  # advisors-config.js holds the same settings, and without this any site could load it with a script tag
+  $accessHeaders = "Cross-Origin-Resource-Policy: same-origin`r`n"
   if ($AnyOrigin) {
     $accessHeaders = "Access-Control-Allow-Origin: *`r`n" +
       "Access-Control-Allow-Methods: GET, OPTIONS`r`n" +
