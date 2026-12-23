@@ -4,7 +4,7 @@ Turn a Tekion or AWP customer screenshot into a clean, ready-to-send Outlook ema
 
 ## Highlights
 
-- **Clipboard OCR & smart parsing (`Ctrl + V`):** Paste any screenshot or messy copied text to auto-extract customer name, variable-length customer #, phone number (`XXX-XXX-XXXX`), and full 17-character or 7-character AWP VINs (`WBA...`, `WMW...`, `WMZ...`, `SCA...`, plus unlabeled 17-character VINs). Enlarges the screenshot up to 4.5 MP, flips dark-mode shots, straightens tilted ones, and reads a clean grayscale copy with Tesseract first. If the name, phone, customer #, or a valid VIN is missing, or confidence is low, it retries with sharpened and black-and-white copies, then a VIN/ID-only pass. Each read is parsed separately and the best value for each field is kept. Click **raw ocr** to see or copy exactly what was read.
+- **Clipboard OCR & smart parsing (`Ctrl + V`):** Paste any screenshot or messy copied text to auto-extract customer name, variable-length customer #, phone number (`XXX-XXX-XXXX`), and full 17-character or 7-character AWP VINs (`WBA...`, `WMW...`, `WMZ...`, `SCA...`, plus unlabeled 17-character VINs). Flips dark-mode shots, straightens tilted ones, enlarges small text, and reads the screenshot from the top with Tesseract, stopping as soon as it has the name, phone, customer #, and a valid VIN. If one is missing or misread, it zooms in on that spot first, and only then rereads the whole image with sharpened and black-and-white copies. Tesseract downloads the first time you scan an image, stays ready for the next one, and shuts down after 2.5 minutes without a scan. Click **raw ocr** to see or copy exactly what was read.
 - **Live AWP last-7 & email builder:** Computes AWP last 7 digits automatically and updates Subject and Email Body live as you pick an advisor, toggle concerns, or type notes.
 - **Reusable email templates & quick picks:** Search and fill saved templates with live placeholders (`{{customerName}}`, `{{customerNumber}}`, `{{vin}}`, `{{advisorName}}`, `{{serviceDetails}}`, and more), edit advisors in one place, and organize custom categories and quick picks (including **Extended Warranty Inquiry**).
 - **One-click Outlook copy:** Copy Subject, plain email body, or body + pasted screenshot directly into Outlook, or open in your default mail client (`mailto:`).
@@ -31,7 +31,7 @@ It opens a standalone Chrome app window backed by a hidden local PowerShell serv
 If your computer blocks `.bat` files or PowerShell:
 
 - **Direct browser launch:** Double-click **`index.html`**. It runs locally over `file://` with zero server required and pre-loads saved settings from `advisors-config.js`. After editing advisors in this mode, click **save advisors-config.js** in **advisors & templates** to update your USB copy.
-- **Regular Chrome tab:** After starting `workslacker.bat`, double-click **`open-workslacker.html`** to auto-detect the running server port (`8765`–`8785`) and open it in a normal tab.
+- **Regular Chrome tab:** After starting `workslacker.bat`, double-click **`open-workslacker.html`** to auto-detect the running server port (`8765`–`8769`) and open it in a normal tab.
 - **Pin as an app window:** Open `index.html` in Chrome or Edge and choose **Menu -> Apps -> Install this site as an app**.
 
 ## Quick Workflow
@@ -56,9 +56,17 @@ If your computer blocks `.bat` files or PowerShell:
 - `advisors.json` / `advisors-config.js` — portable saved advisors, CC contacts, templates, and services
 - `HOW-TO-RUN-USB.txt` — plain-text USB quick-start guide
 - `tests/parser.test.cjs` — OCR preprocessing and messy text parser regression tests
+- `tests/benchmark.cjs` — times parsing, page load, and screenshot scans, and measures memory
 
 Run the parser tests locally (requires Node.js 18+):
 
 ```bash
 node --test tests/parser.test.cjs
+```
+
+Measure speed and memory, or compare with another copy of the app (`--browser` needs Playwright):
+
+```bash
+node tests/benchmark.cjs
+node tests/benchmark.cjs --browser --app ../workslacker-old
 ```

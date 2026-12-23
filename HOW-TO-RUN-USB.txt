@@ -11,7 +11,7 @@ WORKSLACKER - USB QUICK START & TROUBLESHOOTING GUIDE
      back to advisors.json and advisors-config.js on the USB drive.
 3) Optional regular Chrome tab:
    - After running workslacker.bat, double-click:  open-workslacker.html
-   - It automatically detects whichever port (8765-8785) the server is
+   - It automatically detects whichever port (8765-8769) the server is
      running on and opens it directly in Chrome.
 
 
