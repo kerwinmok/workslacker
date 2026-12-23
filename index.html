@@ -80,7 +80,7 @@
 
         <div class="form-grid">
           <div class="field-group">
-            <label for="customer-name">first &amp; last name</label>
+            <label for="customer-name">name</label>
             <input type="text" id="customer-name" placeholder="e.g. John Smith" autocomplete="off" />
           </div>
 
@@ -90,20 +90,25 @@
           </div>
 
           <div class="field-group">
-            <label for="customer-phone">phone number</label>
+            <label for="customer-phone">phone</label>
             <input type="text" id="customer-phone" placeholder="e.g. 6045550199 or 604-555-0199" autocomplete="off" />
           </div>
 
-          <div class="field-group">
-            <label for="customer-vin">vin (bmw / mini / rolls-royce)</label>
+          <div class="field-group field-wide">
+            <label for="customer-vin">vin</label>
             <div class="input-with-action">
-              <input type="text" id="customer-vin" placeholder="WBA..., WMW..., or SCA..." autocomplete="off" />
+              <input type="text" id="customer-vin" class="vin-input" placeholder="17 characters, or last 7" autocomplete="off" spellcheck="false" />
               <button type="button" id="copy-last7-btn" class="btn btn-accent btn-small" title="copy last 7 for awp">
                 last 7
               </button>
             </div>
             <small id="vin-helper-text" class="helper-text">paste full vin or 7 chars for awp</small>
           </div>
+        </div>
+
+        <div class="field-group notes-group">
+          <label for="custom-notes" id="custom-notes-label">notes</label>
+          <textarea id="custom-notes" rows="4" placeholder="type customer's issue, symptoms, mileage, or quote request..."></textarea>
         </div>
       </div>
     </section>
