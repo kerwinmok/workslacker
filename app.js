@@ -170,6 +170,7 @@ const UNIT_OR_POSTAL_REGEX = /\b(?:suite|unit|apt)\b[ \t.#]*\d|\bp\.?o\.?[ \t]*b
 
 const PHONE_CORE_PATTERN = "(?:\\+?1[-.: \\t\\u2013\\u2014]*)?[\\[(]?[2-9][0-9]{2}[\\])]?[-.: \\t\\u2013\\u2014]*[0-9]{3}[-.: \\t\\u2013\\u2014]*[0-9]{4}";
 const PHONE_EXTRACT_REGEX = new RegExp("(?:^|[^0-9A-Za-z])(" + PHONE_CORE_PATTERN + ")(?![0-9])");
+const PHONE_EXTRACT_ALL_REGEX = new RegExp(PHONE_EXTRACT_REGEX.source, "g");
 const PHONE_SCRUB_REGEX = new RegExp("(^|[^0-9A-Za-z])" + PHONE_CORE_PATTERN + "(?![0-9])", "g");
 const PHONE_LABEL_REGEX = /\b(phone|ph|mobile|cell(?:ular|phone)?|tel(?:ephone)?|home|work(?![ \t]*order)|primary|contact)(?![A-Za-z])(?:[ \t]*(?:number|num\.?|no\.?|#))?[ \t:;#=.()[\]\/-]*(?:\|[ \t:]*)?(?:\n[ \t:]*)?/gi;
 const PHONE_OCR_DIGITS = { O: "0", o: "0", I: "1", l: "1", S: "5", B: "8" };
@@ -936,6 +937,21 @@ function escapeRegExp(text) {
   return String(text).replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }
 
+// replace a word only where it stands alone, so "Al" never changes "Also"
+function replaceWholeWord(text, word, replacement) {
+  let result = "";
+  let from = 0;
+  let at = text.indexOf(word);
+  while (at !== -1) {
+    const end = at + word.length;
+    const standsAlone = !/[A-Za-z0-9_]/.test(text.charAt(at - 1)) && !/[A-Za-z0-9_]/.test(text.charAt(end));
+    result += text.slice(from, at) + (standsAlone ? replacement : word);
+    from = end;
+    at = text.indexOf(word, end);
+  }
+  return result + text.slice(from);
+}
+
 // swap live call details back into placeholders so advisor and problem never get hardcoded
 function makeReusableTemplateText(value, isSubject) {
   const custNumEl = document.getElementById("customer-number");
@@ -989,8 +1005,7 @@ function makeReusableTemplateText(value, isSubject) {
     });
 
   if (advisorName && advisorName.length <= 3) {
-    const shortAdvisorRegex = new RegExp("(^|[^A-Za-z0-9_])" + escapeRegExp(advisorName) + "(?=$|[^A-Za-z0-9_])", "g");
-    reusable = reusable.replace(shortAdvisorRegex, "$1{{advisorName}}");
+    reusable = replaceWholeWord(reusable, advisorName, "{{advisorName}}");
   }
 
   if (isSubject) {
@@ -1206,6 +1221,11 @@ const VIN_PREFIX_FLEX_REGEX = new RegExp(
   ")[A-Za-z0-9 \\t:\\-.\n]{12,42})",
   "gi"
 );
+// an explicit vin label, with stray spaces, colons, dots, and up to 2 line wraps before its value
+const VIN_LABEL_REGEX = /\b(?:v[ \t.]*[i1l][ \t.]*n\.?|vehicle[ \t]+id(?:entification)?(?:[ \t]*(?:no\.?|num\.?|number|#))?|chassis(?:[ \t]*(?:no\.?|#))?)(?:[ \t]*(?:no\.?|num\.?|number|#))?(?:[ \t]*\(?last[ \t]*7(?:[ \t]*digits)?\)?)?(?:[ \t:;#=\-\u2013\u2014•]*\r?\n?){1,2}[ \t:;#=\-\u2013\u2014•]*(?:\|[ \t:;#=-]*)?/gi;
+// awp screens label the short vin as "Last 7" or "AWP" instead of "VIN"
+const LAST7_LABEL_REGEX = /\b(last[ \t]*(?:7|seven)(?:[ \t]*(?:digits|of|vin))*|awp(?:[ \t]*(?:#|no\.?|vin|last[ \t]*7))*)[ \t:;#=-]*\n?[ \t:;#=-]*(?:\|[ \t:;#=-]*)?([A-Za-z0-9]{7}|[A-Za-z0-9]{1,6}[ \t-]+[A-Za-z0-9]{1,6})(?![A-Za-z0-9])/gi;
+const VIN_TOKEN_REGEX = /\b([A-Za-z0-9]{17})\b/g;
 
 function replaceDigitLookalikes(text) {
   return text.replace(/[BSZGDTL]/g, function (ch) { return VIN_LOOKALIKE_DIGITS[ch]; });
@@ -1460,6 +1480,7 @@ function extractAndCleanVin(rawText) {
   const result = {
     vin: "",
     score: -1,
+    winningToken: "",
     matchedTokens: []
   };
   if (!rawText || rawText.trim() === "") {
@@ -1467,8 +1488,8 @@ function extractAndCleanVin(rawText) {
   }
 
   const text = String(rawText);
-  const candidates = [];
   const seenSpans = {};
+  let best = null;
 
   function addCandidate(rawSpan, cleanedVin, isLabeled, isMessyUnlabeled) {
     if (!cleanedVin) {
@@ -1499,12 +1520,30 @@ function extractAndCleanVin(rawText) {
       seenSpans[trimmedSpan] = true;
       result.matchedTokens.push(trimmedSpan);
     }
-    candidates.push({ vin: cleanedVin, score: score, rawSpan: trimmedSpan });
+    if (best === null || score > best.score) {
+      best = {
+        vin: cleanedVin,
+        score: score,
+        rawSpan: trimmedSpan,
+        isLabeled: isLabeled,
+        hasKnownPrefix: hasKnownPrefix,
+        isValid: isValidVinCheckDigit(cleanedVin)
+      };
+    }
   }
 
-  // Pass 1: explicitly labeled VIN (tolerates stray spaces, colons, dots, and up to 2 line wraps)
-  const labeledRegex = /\b(?:v[ \t.]*[i1l][ \t.]*n\.?|vehicle[ \t]+id(?:entification)?(?:[ \t]*(?:no\.?|num\.?|number|#))?|chassis(?:[ \t]*(?:no\.?|#))?)(?:[ \t]*(?:no\.?|num\.?|number|#))?(?:[ \t]*\(?last[ \t]*7(?:[ \t]*digits)?\)?)?(?:[ \t:;#=\-\u2013\u2014•]*\r?\n?){1,2}[ \t:;#=\-\u2013\u2014•]*(?:\|[ \t:;#=-]*)?/gi;
-  let labeledMatch = labeledRegex.exec(text);
+  function finish() {
+    if (best !== null) {
+      result.vin = best.vin;
+      result.score = best.score;
+      result.winningToken = best.rawSpan;
+    }
+    return result;
+  }
+
+  // Pass 1: explicitly labeled VIN
+  VIN_LABEL_REGEX.lastIndex = 0;
+  let labeledMatch = VIN_LABEL_REGEX.exec(text);
   while (labeledMatch !== null) {
     const startIdx = labeledMatch.index + labeledMatch[0].length;
     const rawWindow = text.slice(startIdx, startIdx + 70);
@@ -1559,19 +1598,23 @@ function extractAndCleanVin(rawText) {
       }
     }
 
-    labeledMatch = labeledRegex.exec(text);
+    labeledMatch = VIN_LABEL_REGEX.exec(text);
   }
 
-  // awp screens label the short vin as "Last 7" or "AWP" instead of "VIN"
-  const last7Regex = /\b(last[ \t]*(?:7|seven)(?:[ \t]*(?:digits|of|vin))*|awp(?:[ \t]*(?:#|no\.?|vin|last[ \t]*7))*)[ \t:;#=-]*\n?[ \t:;#=-]*(?:\|[ \t:;#=-]*)?([A-Za-z0-9]{7}|[A-Za-z0-9]{1,6}[ \t-]+[A-Za-z0-9]{1,6})(?![A-Za-z0-9])/gi;
-  let last7Match = last7Regex.exec(text);
+  // nothing later can outrank a labeled bmw/mini/rr vin that passes its check digit
+  if (best !== null && best.isValid && best.isLabeled && best.hasKnownPrefix) {
+    return finish();
+  }
+
+  LAST7_LABEL_REGEX.lastIndex = 0;
+  let last7Match = LAST7_LABEL_REGEX.exec(text);
   while (last7Match !== null) {
     const last7 = normalizeVinCandidate(last7Match[2], true);
     const isAllDigits = /^[0-9]+$/.test(last7);
     if (/^[A-Z0-9]{2}[0-9]{5}$/.test(last7) && (!isAllDigits || /last/i.test(last7Match[1]))) {
       addCandidate(last7Match[2], last7, true, false);
     }
-    last7Match = last7Regex.exec(text);
+    last7Match = LAST7_LABEL_REGEX.exec(text);
   }
 
   // Pass 2: resilient scan anchored on known BMW/MINI/RR prefixes (handles spaces, colons, or line breaks)
@@ -1593,67 +1636,62 @@ function extractAndCleanVin(rawText) {
     prefixMatch = VIN_PREFIX_FLEX_REGEX.exec(text);
   }
 
+  // the unlabeled scans below never beat a valid vin that has a label or a known prefix
+  if (best !== null && best.isValid && (best.isLabeled || best.hasKnownPrefix)) {
+    return finish();
+  }
+
   // Pass 3: contiguous standalone 17-character alphanumeric tokens
-  const tokenRegex = /\b([A-Za-z0-9]{17})\b/g;
-  let tokenMatch = tokenRegex.exec(text);
+  VIN_TOKEN_REGEX.lastIndex = 0;
+  let tokenMatch = VIN_TOKEN_REGEX.exec(text);
   while (tokenMatch !== null) {
     const rawToken = tokenMatch[1];
     const cleaned = normalizeVinCandidate(rawToken, false, { fromOcr: true });
     if (cleaned !== "") {
       addCandidate(rawToken, cleaned, false, false);
     }
-    tokenMatch = tokenRegex.exec(text);
+    tokenMatch = VIN_TOKEN_REGEX.exec(text);
   }
 
   // Pass 4: unlabeled messy/spaced/colon-broken generic 17-char VINs (must pass check digit or known WMI)
-  const lines = text.split("\n");
-  for (let i = 0; i < lines.length; i++) {
-    const windows = [lines[i]];
-    if (i + 1 < lines.length) {
-      windows.push(lines[i] + "\n" + lines[i + 1]);
+  // one walk over the whole text covers every line and every pair of neighboring lines
+  const chunks = extractRawChunks(text);
+  for (let e = 0; e < chunks.length; e++) {
+    const chunk = chunks[e];
+    chunk.isStop = chunk.text.length > 17 || VIN_FIELD_STOP_REGEX.test(chunk.text) || /^(?=.*[a-z])[A-Za-z]{4,}$/.test(chunk.text);
+    if (e > 0) {
+      const between = text.slice(chunks[e - 1].end, chunk.start);
+      chunk.joinsPrevious = between.length <= 5 && /^[ \t:\-.\n]+$/.test(between);
+      chunk.newlinesBefore = between.split("\n").length - 1;
     }
-    for (let w = 0; w < windows.length; w++) {
-      const winText = windows[w];
-      const chunks = extractRawChunks(winText);
-      for (let s = 0; s < chunks.length; s++) {
-        let compact = "";
-        for (let e = s; e < chunks.length; e++) {
-          if ((e - s + 1) > 6 || VIN_FIELD_STOP_REGEX.test(chunks[e].text) || /^(?=.*[a-z])[A-Za-z]{4,}$/.test(chunks[e].text)) {
-            break;
-          }
-          if (e > s) {
-            const between = winText.slice(chunks[e - 1].end, chunks[e].start);
-            if (!/^[ \t:\-.\n]+$/.test(between) || between.length > 5) {
-              break;
-            }
-          }
-          compact += chunks[e].text;
-          if (compact.length === 17) {
-            const spanText = winText.slice(chunks[s].start, chunks[e].end);
-            const cleaned = normalizeVinCandidate(spanText, false, { fromOcr: true });
-            if (cleaned !== "") {
-              addCandidate(spanText, cleaned, false, true);
-            }
-            break;
-          }
-          if (compact.length > 17) {
-            break;
-          }
+  }
+  for (let s = 0; s < chunks.length; s++) {
+    let length = 0;
+    let newlines = 0;
+    for (let e = s; e < chunks.length && e < s + 6; e++) {
+      if (chunks[e].isStop) {
+        break;
+      }
+      if (e > s) {
+        newlines += chunks[e].newlinesBefore;
+        if (!chunks[e].joinsPrevious || newlines > 1) {
+          break;
         }
+      }
+      length += chunks[e].text.length;
+      if (length === 17) {
+        const spanText = text.slice(chunks[s].start, chunks[e].end);
+        const cleaned = normalizeVinCandidate(spanText, false, { fromOcr: true });
+        if (cleaned !== "") {
+          addCandidate(spanText, cleaned, false, true);
+        }
+      }
+      if (length >= 17) {
+        break;
       }
     }
   }
-
-  if (candidates.length === 0) {
-    return result;
-  }
-
-  candidates.sort(function (a, b) {
-    return b.score - a.score;
-  });
-  result.vin = candidates[0].vin;
-  result.score = candidates[0].score;
-  return result;
+  return finish();
 }
 
 // normalize a variable-length customer # token (2-7 digits, preserves internal dashes, strips #, brackets, spaces, stray colons)
@@ -1773,6 +1811,14 @@ function normalizeCustomerName(rawName) {
   return cleaned;
 }
 
+// a customer # with a marker, like "(4829)", "[48-2910]", or "#482 910", and one that is only digits
+const MARKED_NUMBER_SOURCE = "(?:\\([^()]+\\)|\\[[^\\[\\]]+\\]|#[ \\t]*[0-9OoQqIil|]+(?:[ \\t:\\-\\u2010-\\u2015\\u2212]+[0-9OoQqIil|]+)*)";
+const PLAIN_NUMBER_SOURCE = "\\d+(?:[ \\t:\\-\\u2010-\\u2015\\u2212]+\\d+|\\-\\d+)*";
+const ANY_NUMBER_SOURCE = "(?:" + MARKED_NUMBER_SOURCE + "|" + PLAIN_NUMBER_SOURCE + ")";
+const TRAILING_NUMBER_REGEX = new RegExp("^(.*?[A-Za-z]\\.?)(?:[,\\s:\\-\\u2013\\u2014]*(" + MARKED_NUMBER_SOURCE + ")|[,\\s:\\-\\u2013\\u2014]+(" + PLAIN_NUMBER_SOURCE + "))$");
+const LEADING_NUMBER_REGEX = new RegExp("^(" + ANY_NUMBER_SOURCE + ")[,\\s:\\-\\u2013\\u2014]+([A-Za-z][A-Za-z\\s.,'-]+)$");
+const INLINE_NUMBER_REGEX = new RegExp("^([A-Za-z][A-Za-z\\s.,'-]{1,40}?)(?:[,\\s:\\-\\u2013\\u2014]+|(?=[#(\\[]))(" + ANY_NUMBER_SOURCE + ")(?=$|[\\s|;,:])");
+
 // separate a variable-length customer number (with optional dashes, brackets, colons, spaces, or #) attached to the customer's name
 function splitNameAndCustomerNumber(rawInput, options) {
   const result = {
@@ -1784,9 +1830,6 @@ function splitNameAndCustomerNumber(rawInput, options) {
   }
 
   const text = rawInput.replace(/\s+/g, " ").trim();
-  const markedTokenSource = "(?:\\([^()]+\\)|\\[[^\\[\\]]+\\]|#[ \\t]*[0-9OoQqIil|]+(?:[ \\t:\\-\\u2010-\\u2015\\u2212]+[0-9OoQqIil|]+)*)";
-  const plainTokenSource = "\\d+(?:[ \\t:\\-\\u2010-\\u2015\\u2212]+\\d+|\\-\\d+)*";
-  const tokenSource = "(?:" + markedTokenSource + "|" + plainTokenSource + ")";
 
   const splitInto = function (candidateName, rawNum) {
     if (!/[A-Za-z]{2}/.test(candidateName) || /\d/.test(candidateName)) {
@@ -1802,19 +1845,19 @@ function splitNameAndCustomerNumber(rawInput, options) {
 
   // case 1: trailing customer # (e.g. "John Smith (4829)", "Jane Doe : : [48-2910]", "SMITH, JOHN - 12345678").
   // a bare number must be separated from the name, so a short vin like "DF12345" stays whole.
-  const trailingMatch = text.match(new RegExp("^(.*?[A-Za-z]\\.?)(?:[,\\s:\\-\\u2013\\u2014]*(" + markedTokenSource + ")|[,\\s:\\-\\u2013\\u2014]+(" + plainTokenSource + "))$"));
+  const trailingMatch = text.match(TRAILING_NUMBER_REGEX);
   if (trailingMatch && splitInto(trailingMatch[1], trailingMatch[2] || trailingMatch[3])) {
     return result;
   }
 
   // case 2: leading customer # (e.g. "#9821 Alex Brown", "(48291O) John Smith", "[48-2910] : - Jane Doe")
-  const leadingMatch = text.match(new RegExp("^(" + tokenSource + ")[,\\s:\\-\\u2013\\u2014]+([A-Za-z][A-Za-z\\s.,'-]+)$"));
+  const leadingMatch = text.match(LEADING_NUMBER_REGEX);
   if (leadingMatch && splitInto(leadingMatch[2], leadingMatch[1])) {
     return result;
   }
 
   // case 3: inline "Name [482910] | Active" with extra ocr columns/labels afterward; never match unclosed brackets
-  const inlineMatch = text.match(new RegExp("^([A-Za-z][A-Za-z\\s.,'-]{1,40}?)(?:[,\\s:\\-\\u2013\\u2014]+|(?=[#(\\[]))(" + tokenSource + ")(?=$|[\\s|;,:])"));
+  const inlineMatch = text.match(INLINE_NUMBER_REGEX);
   if (inlineMatch && splitInto(inlineMatch[1], inlineMatch[2])) {
     return result;
   }
@@ -1922,15 +1965,15 @@ function extractPhoneFromText(rawText, vinTokens) {
   (vinTokens || []).forEach(function (token) {
     loose = loose.split(token).join(blank(token));
   });
-  const looseRegex = new RegExp(PHONE_EXTRACT_REGEX.source, "g");
-  let looseMatch = looseRegex.exec(loose);
+  PHONE_EXTRACT_ALL_REGEX.lastIndex = 0;
+  let looseMatch = PHONE_EXTRACT_ALL_REGEX.exec(loose);
   while (looseMatch !== null) {
     const formatted = formatValidPhone(looseMatch[1]);
     const isTimestamp = /^20[0-3]\d(?:0[1-9]|1[0-2])(?:0[1-9]|[12]\d|3[01])\d{2}$/.test(looseMatch[1]);
     if (formatted !== "" && !isTimestamp) {
       addCandidate({ formatted: formatted, rawToken: looseMatch[1] }, looseMatch.index + looseMatch[0].length - 1, false);
     }
-    looseMatch = looseRegex.exec(loose);
+    looseMatch = PHONE_EXTRACT_ALL_REGEX.exec(loose);
   }
 
   if (candidates.length === 0) {
@@ -2027,7 +2070,7 @@ function extractCleanPersonNameCandidate(rawSegment) {
 }
 
 // strip non-customer tokens (emails, vins, phones, RO#, Tag#, stock codes, mileage, dates) before matching name or customer #
-function scrubNonCustomerText(rawText, matchedVinTokens) {
+function scrubNonCustomerText(rawText, matchedTokens, winningVinRegex) {
   let scrubbed = String(rawText || "")
     .replace(/\S+@\S+\.\S+/g, " ")
     .replace(/\b[A-HJ-NPR-Z0-9]{17}\b/gi, " ")
@@ -2043,40 +2086,58 @@ function scrubNonCustomerText(rawText, matchedVinTokens) {
     .replace(/\b(?:Mon|Tue|Wed|Thu|Fri|Sat|Sun)\b[^\r\n|]*/gi, " ")
     .replace(/\b\d{1,2}:\d{2}\s*(?:AM|PM)?\b/gi, " ");
 
-  if (Array.isArray(matchedVinTokens)) {
-    for (let v = 0; v < matchedVinTokens.length; v++) {
-      const rawVinToken = matchedVinTokens[v];
-      if (!rawVinToken) {
-        continue;
-      }
-      scrubbed = scrubbed.split(rawVinToken).join(" ");
-      const compactVin = String(rawVinToken).replace(/[^A-Za-z0-9]/g, "");
-      if (compactVin.length >= 7 && compactVin.length <= 24) {
-        const flexiblePattern = compactVin.split("").map(escapeRegExp).join("[\\s:\\-.\u2013\u2014]*");
-        scrubbed = scrubbed.replace(new RegExp(flexiblePattern, "gi"), " ");
-      }
+  (matchedTokens || []).forEach(function (token) {
+    if (token) {
+      scrubbed = scrubbed.split(token).join(" ");
     }
+  });
+  return winningVinRegex ? scrubbed.replace(winningVinRegex, " ") : scrubbed;
+}
+
+// match the winning vin however it is spaced or punctuated elsewhere in the text
+function buildSpacedVinRegex(token) {
+  const compact = String(token || "").replace(/[^A-Za-z0-9]/g, "");
+  if (compact.length < 7 || compact.length > 24) {
+    return null;
   }
-  return scrubbed;
+  return new RegExp(compact.split("").join("[\\s:\\-.\u2013\u2014]*"), "gi");
 }
 
 function advisorNameKey(name) {
   return normalizeCustomerName(String(name || "")).toLowerCase().replace(/[^a-z]+/g, " ").trim();
 }
 
-// take service advisors out of the text so they are never read as the customer
-function scrubAdvisorText(text, advisorNames) {
-  let scrubbed = String(text || "").replace(
-    /\b(?:service[ \t]+)?(?:advisor|adviser|technician)(?:[ \t]+name)?(?:[ \t]*[:#=-][ \t]*(?:\|[ \t]*)?\n?|[ \t]*\|[ \t]*|[ \t]*\n|[ \t]+)(?:(?!\b(?:customer|cust|client|name|phone|mobile|cell|tel|email|vin|vehicle|ro|tag|status|id)\b)[^|\n])*/gi,
-    function (match) { return match.indexOf("\n") === -1 ? " | " : " | \n"; }
-  );
-  (advisorNames || []).forEach(function (name) {
+const ADVISOR_LABEL_REGEX = /\b(?:service[ \t]+)?(?:advisor|adviser|technician)(?:[ \t]+name)?(?:[ \t]*[:#=-][ \t]*(?:\|[ \t]*)?\n?|[ \t]*\|[ \t]*|[ \t]*\n|[ \t]+)(?:(?!\b(?:customer|cust|client|name|phone|mobile|cell|tel|email|vin|vehicle|ro|tag|status|id)\b)[^|\n])*/gi;
+
+let advisorMatcherCache = { signature: null, keys: [], regexes: [] };
+
+// the advisor list rarely changes, so its name keys and regexes are only built when it does
+function getAdvisorMatchers(advisorNames) {
+  const names = advisorNames || [];
+  const signature = names.join("\n");
+  if (advisorMatcherCache.signature === signature) {
+    return advisorMatcherCache;
+  }
+  const regexes = [];
+  names.forEach(function (name) {
     const words = String(name || "").trim().split(/\s+/).map(escapeRegExp);
     if (words.length < 2) {
       return;
     }
     const lastFirst = words[words.length - 1] + "[ \\t]*,[ \\t]*" + words.slice(0, -1).join("[ \\t]+");
-    scrubbed = scrubbed.replace(new RegExp("(^|[^\\w'-])(?:" + words.join("[ \\t]+") + "|" + lastFirst + ")(?![\\w'-]|[ \\t]+(?:jr|sr|ii|iii)\\b)(?:[ \\t]*[#(\\[]?[ \\t]*\\d{2,7}(?![\\d.-])[)\\]]?)?", "gi"), "$1 | ");
+    regexes.push(new RegExp("(^|[^\\w'-])(?:" + words.join("[ \\t]+") + "|" + lastFirst + ")(?![\\w'-]|[ \\t]+(?:jr|sr|ii|iii)\\b)(?:[ \\t]*[#(\\[]?[ \\t]*\\d{2,7}(?![\\d.-])[)\\]]?)?", "gi"));
+  });
+  advisorMatcherCache = { signature: signature, keys: names.map(advisorNameKey), regexes: regexes };
+  return advisorMatcherCache;
+}
+
+// take service advisors out of the text so they are never read as the customer
+function scrubAdvisorText(text, advisorRegexes) {
+  let scrubbed = String(text || "").replace(ADVISOR_LABEL_REGEX, function (match) {
+    return match.indexOf("\n") === -1 ? " | " : " | \n";
+  });
+  advisorRegexes.forEach(function (regex) {
+    scrubbed = scrubbed.replace(regex, "$1 | ");
   });
   return scrubbed;
 }
@@ -2136,29 +2197,34 @@ function findBestUnlabeledCustomerNumber(rawText, customerName) {
   const excludedContext = /\b(?:vin|phone|mobile|tel|cell|fax|ext|extension|odometer|mileage|model|year|ro|repair order|order|ref|reference|invoice|po|job|tag|plate|appointment|date|time|stock|total|amount|balance|qty|hours)\b|\$/i;
   const numberRegex = /(?:^|[^\dA-Za-z])([#(\[]?\s*\d+(?:[-\u2013\u2014]\d+)*\s*[)\]]?)(?=$|[^\dA-Za-z])/g;
 
-  const hasName = function (line) {
-    if (nameWords.length === 0) {
-      return extractCleanPersonNameCandidate(line) !== "";
+  // each line is a neighbor of up to 4 others, so remember the answer
+  const nameChecks = new Array(lines.length);
+  const hasName = function (index) {
+    if (nameChecks[index] === undefined) {
+      const lower = lines[index].toLowerCase();
+      nameChecks[index] = nameWords.length === 0
+        ? extractCleanPersonNameCandidate(lines[index]) !== ""
+        : nameWords.every(function (word) { return lower.indexOf(word) !== -1; });
     }
-    const lower = line.toLowerCase();
-    return nameWords.every(function (word) { return lower.indexOf(word) !== -1; });
+    return nameChecks[index];
   };
 
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i];
-    if (excludedContext.test(line) || isAddressText(line)) {
+    // a line without two digits in it has no customer # to offer
+    if (!/\d\D*\d/.test(line) || excludedContext.test(line) || isAddressText(line)) {
       continue;
     }
 
     let score = 0;
     if (/\b(?:customer|cust|account|client)\b/i.test(line)) {
       score = 120;
-    } else if (hasName(line)) {
+    } else if (hasName(i)) {
       score = 90;
     } else {
       for (let distance = 1; distance <= 2 && score === 0; distance++) {
         const isNear = [i - distance, i + distance].some(function (n) {
-          return n >= 0 && n < lines.length && !excludedContext.test(lines[n]) && hasName(lines[n]);
+          return n >= 0 && n < lines.length && !excludedContext.test(lines[n]) && hasName(n);
         });
         if (isNear) {
           score = distance === 1 ? 55 : 40;
@@ -2242,6 +2308,8 @@ function cleanLabeledNameValue(rawValue) {
     .trim();
 }
 
+const NAME_LABEL_REGEX = /\b(?:(?:customer|cust\.?|client)[ \t]*name|(?:customer|client)(?![ \t:.\-\r\n|]*(?:(?:id|no\.?|num\.?|number)(?![A-Za-z])|#))|name)(?:(?:[ \t]*[:#\-][ \t]*)+(?:\|[ \t]*)?(?:\r?\n[ \t]*)?|[ \t]*\|[ \t]*|\r?\n[ \t]*)([^\r\n]+)/gi;
+
 // read the vin, phone, customer #, and name out of one block of text without touching the page.
 // options.advisorNames are never returned as the customer; options.preferredNameText is searched first for a loose name.
 function extractFieldsFromText(rawText, options) {
@@ -2261,9 +2329,9 @@ function extractFieldsFromText(rawText, options) {
     return fields;
   }
 
-  const advisorKeys = (settings.advisorNames || []).map(advisorNameKey);
+  const advisors = getAdvisorMatchers(settings.advisorNames);
   const isAdvisor = function (name) {
-    return advisorKeys.indexOf(advisorNameKey(name)) !== -1;
+    return advisors.keys.length > 0 && advisors.keys.indexOf(advisorNameKey(name)) !== -1;
   };
 
   const vinInfo = extractAndCleanVin(text);
@@ -2277,8 +2345,9 @@ function extractFieldsFromText(rawText, options) {
   }
 
   const usedTokens = vinInfo.matchedTokens.concat(phoneInfo ? phoneInfo.allTokens : []);
+  const winningVinRegex = buildSpacedVinRegex(vinInfo.winningToken);
   const scrub = function (block) {
-    return scrubNonCustomerText(scrubAdvisorText(block, settings.advisorNames), usedTokens);
+    return scrubNonCustomerText(scrubAdvisorText(block, advisors.regexes), usedTokens, winningVinRegex);
   };
   const scrubbedText = scrub(text);
 
@@ -2287,8 +2356,8 @@ function extractFieldsFromText(rawText, options) {
   fields.customerNumberLabeled = fields.customerNumber !== "";
 
   // labeled customer name first, splitting out any attached variable-length customer #
-  const nameRegex = /\b(?:(?:customer|cust\.?|client)[ \t]*name|(?:customer|client)(?![ \t:.\-\r\n|]*(?:(?:id|no\.?|num\.?|number)(?![A-Za-z])|#))|name)(?:(?:[ \t]*[:#\-][ \t]*)+(?:\|[ \t]*)?(?:\r?\n[ \t]*)?|[ \t]*\|[ \t]*|\r?\n[ \t]*)([^\r\n]+)/gi;
-  let nameMatch = nameRegex.exec(scrubbedText);
+  NAME_LABEL_REGEX.lastIndex = 0;
+  let nameMatch = NAME_LABEL_REGEX.exec(scrubbedText);
   while (nameMatch !== null && fields.name === "") {
     const labeledValue = cleanLabeledNameValue(nameMatch[1]);
     if (!/^(?:(?:customer|cust\.?|client|account|acct\.?|phone|mobile|tel|cell|vin|repair|tag|email|address|advisor|vehicle|model|year|id|name)\b|ro[ \t]*(?:$|[:#\d]))/i.test(labeledValue)) {
@@ -2303,7 +2372,7 @@ function extractFieldsFromText(rawText, options) {
         fields.customerNumberLabeled = true;
       }
     }
-    nameMatch = nameRegex.exec(scrubbedText);
+    nameMatch = NAME_LABEL_REGEX.exec(scrubbedText);
   }
 
   // fallback: tekion/awp header format like "John Smith (4829)" or "SMITH, JOHN [48-2910]"
