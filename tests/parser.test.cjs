@@ -687,3 +687,146 @@ test("reads more customer number labels and loose numbers up to 2 lines away", f
   assertFields("Alex Morgan\n604-555-0194\n482910", { name: "Alex Morgan", customerNumber: "482910", phone: "604-555-0194" });
   assertFields("Alex Morgan\n482910\n55123", { customerNumber: "482910" });
 });
+
+test("merges ocr passes field by field instead of trusting the first read", function () {
+  const parser = createParserContext();
+  parser.context.__texts = [
+    "Customer Name: Jqhn 5mith\nVIN: WBA3A5C50DF123450\n604-736-7381",
+    "Customer Name: John Smith\nPhone: 604-555-0199\nVIN: WBA3A5C50DF123456"
+  ];
+  const merged = vm.runInContext([
+    "var passes = __texts.map(function (text) { return { fields: extractFieldsFromText(text), isRecovery: false }; });",
+    'passes.push({ fields: extractFieldsFromText("CUSTOMER NAME: XX YYY\\nPHONE: 604-555-7777\\nCUSTOMER #: 482910"), isRecovery: true });',
+    "mergeExtractedFields(passes)"
+  ].join("\n"), parser.context);
+  assert.equal(merged.name, "John Smith");
+  assert.equal(merged.phone, "604-555-0199");
+  assert.equal(merged.vin, "WBA3A5C50DF123456");
+  assert.equal(merged.customerNumber, "482910");
+});
+
+function mockOcr(prep, readText) {
+  const parser = createParserContext();
+  const calls = [];
+  let params = {};
+  parser.elements["ocr-status-text"] = { textContent: "", setAttribute: function () {} };
+  parser.elements["raw-ocr-text"] = { value: "" };
+  parser.context.preprocessImageForOcr = function () { return Promise.resolve(prep); };
+  parser.context.window.Tesseract = {
+    createWorker: async function () {
+      return {
+        setParameters: async function (next) { params = next; },
+        recognize: async function (image) {
+          calls.push({ image: image, params: params });
+          return { data: { text: readText(image, params), confidence: 92 } };
+        },
+        terminate: async function () {}
+      };
+    }
+  };
+  vm.runInContext('appState.screenshotDataUrl = "data:image/png;base64,abc";', parser.context);
+  return { parser: parser, calls: calls };
+}
+
+const fullPrep = { fullDataUrl: "clean", sharpenedDataUrl: "sharp", binarizedDataUrl: "bin", columnDataUrls: [] };
+
+test("a missing phone alone triggers the fallback passes", async function () {
+  const ocr = mockOcr(fullPrep, function (image) {
+    const base = "Customer Name: Jane Doe\nCustomer #: 482910\nVIN: WBA3A5C50DF123456";
+    return image === "sharp" ? base + "\nPhone: 604-555-0199" : base;
+  });
+  await vm.runInContext("runScreenshotOcr()", ocr.parser.context);
+  assert.deepEqual(ocr.calls.map(function (call) { return call.image; }), ["clean", "clean", "sharp"]);
+  assert.equal(ocr.parser.elements["customer-phone"].value, "604-555-0199");
+  assert.match(ocr.parser.elements["raw-ocr-text"].value, /\[sharpened\]\nCustomer Name: Jane Doe/);
+});
+
+test("a 17-character vin with a bad check digit still triggers vin recovery", async function () {
+  const ocr = mockOcr(fullPrep, function (image, params) {
+    return params.load_system_dawg === "0"
+      ? "VIN: WBA3A5C50DF123456"
+      : "Customer Name: Jane Doe\nCustomer #: 482910\nPhone: 604-555-0199\nVIN: WBA3A5C50DF123459";
+  });
+  await vm.runInContext("runScreenshotOcr()", ocr.parser.context);
+  assert.equal(ocr.calls.length, 6);
+  assert.equal(ocr.parser.elements["customer-vin"].value, "WBA3A5C50DF123456");
+  assert.equal(ocr.parser.elements["customer-name"].value, "Jane Doe");
+});
+
+test("banner columns are parsed together and the rightmost column supplies a loose name", async function () {
+  const columns = {
+    left: "Bob Builder\nVIN: WBA3A5C50DF123456",
+    right: "Jane Doe\n604-555-0199\nCustomer #: 482910"
+  };
+  const ocr = mockOcr(Object.assign({}, fullPrep, { columnDataUrls: ["left", "right"] }), function (image) {
+    return columns[image] || "";
+  });
+  await vm.runInContext("runScreenshotOcr()", ocr.parser.context);
+  assert.equal(ocr.calls.length, 4);
+  assert.equal(ocr.parser.elements["customer-name"].value, "Jane Doe");
+  assert.equal(ocr.parser.elements["customer-vin"].value, "WBA3A5C50DF123456");
+});
+
+test("contrast stretching leaves clean screenshots alone and still lifts faded ones", function () {
+  const parser = createParserContext();
+  // 3% black text, 1% soft edges, 1% pale borders on white
+  const clean = new Float32Array(10000).fill(255);
+  clean.fill(20, 0, 300);
+  clean.fill(140, 300, 400);
+  clean.fill(190, 400, 500);
+  parser.context.__clean = clean;
+  const kept = vm.runInContext("stretchContrastGrayscale(__clean)", parser.context);
+  assert.equal(kept[350], 140);
+  assert.equal(kept[450], 190);
+
+  // very little text: the borders must not be mistaken for ink
+  const sparse = new Float32Array(100000).fill(255);
+  sparse.fill(20, 0, 100);
+  sparse.fill(190, 100, 2000);
+  parser.context.__sparse = sparse;
+  assert.ok(vm.runInContext("stretchContrastGrayscale(__sparse)", parser.context)[500] > 150);
+
+  const faded = new Float32Array(10000).fill(180);
+  faded.fill(110, 0, 500);
+  parser.context.__faded = faded;
+  const lifted = vm.runInContext("stretchContrastGrayscale(__faded)", parser.context);
+  assert.ok(lifted[0] < 10 && lifted[9999] > 245);
+});
+
+test("a light page with a dark sidebar is not inverted", function () {
+  const parser = createParserContext();
+  // 45% black, 55% light gray averages under the old 115 cutoff
+  const rgba = new Uint8ClampedArray(400);
+  for (let p = 0; p < 100; p++) {
+    rgba.fill(p < 45 ? 0 : 205, p * 4, p * 4 + 3);
+    rgba[p * 4 + 3] = 255;
+  }
+  parser.context.__rgba = rgba;
+  const result = vm.runInContext("rgbaToGrayscale(__rgba, 100, 1)", parser.context);
+  assert.ok(result.avgBrightness < 115);
+  assert.equal(result.isDarkBackground, false);
+});
+
+test("monitor-size screenshots are enlarged within the pixel budget", function () {
+  const parser = createParserContext();
+  const scale = function (w, h) { return vm.runInContext("computeOcrScale(" + w + ", " + h + ")", parser.context); };
+  assert.equal(scale(1400, 700), 2);
+  assert.ok(scale(1920, 1080) > 1.4 && scale(1920, 1080) < 1.5);
+  assert.ok(scale(3840, 2160) < 1);
+  assert.equal(scale(900, 80), 3);
+});
+
+test("finds thin banner dividers but not gray panels or backgrounds", function () {
+  const parser = createParserContext();
+  const find = function (paint) {
+    const gray = new Float32Array(600 * 40);
+    for (let i = 0; i < gray.length; i++) {
+      gray[i] = paint(i % 600);
+    }
+    parser.context.__gray = gray;
+    return Array.from(vm.runInContext("detectVerticalBannerDividers(__gray, 600, 40, 1)", parser.context));
+  };
+  assert.deepEqual(find(function (x) { return x === 200 || x === 400 ? 215 : 255; }), [200, 400]);
+  assert.deepEqual(find(function (x) { return x === 300 ? 205 : 236; }), [300]);
+  assert.deepEqual(find(function (x) { return x > 200 && x < 300 ? 220 : 255; }), []);
+});
