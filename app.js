@@ -2743,6 +2743,7 @@ const MAX_OCR_PIXEL_COUNT = 2200000;
 const MAX_OCR_PAGE_PIXELS = 8000000;
 const OCR_PAD = 24;
 const PAGE_REPLACED = "replaced by a newer screenshot";
+const EMAIL_IMAGE_WIDTH = 720;
 const MAX_SCREENSHOT_FILE_SIZE_BYTES = 20 * 1024 * 1024;
 // every character that normally shows up on tekion/awp screens; leaving one out makes tesseract guess a wrong one
 const OCR_CHAR_WHITELIST = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789 #:;.,-_/\\()[]{}|+=@'\"&*%$!?<>~";
@@ -4025,6 +4026,34 @@ function readAsDataUrl(blob) {
   });
 }
 
+// shrink the screenshot to the size it's shown at in the email. only done when i copy, since most are never emailed.
+async function buildEmailScreenshot(blob) {
+  try {
+    const bitmap = await createImageBitmap(blob);
+    const canvas = document.createElement("canvas");
+    try {
+      if (bitmap.width <= EMAIL_IMAGE_WIDTH) {
+        return await readAsDataUrl(blob);
+      }
+      canvas.width = EMAIL_IMAGE_WIDTH;
+      canvas.height = Math.max(1, Math.round(bitmap.height * EMAIL_IMAGE_WIDTH / bitmap.width));
+      const ctx = canvas.getContext("2d");
+      ctx.imageSmoothingQuality = "high";
+      ctx.fillStyle = "#ffffff";
+      ctx.fillRect(0, 0, canvas.width, canvas.height);
+      ctx.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+      const shrunk = await new Promise(function (resolve) { canvas.toBlob(resolve, "image/png"); });
+      return await readAsDataUrl(shrunk);
+    } finally {
+      bitmap.close();
+      canvas.width = 0;
+    }
+  } catch (err) {
+    console.warn("Could not shrink the screenshot, so the original is copied.", err);
+    return readAsDataUrl(blob);
+  }
+}
+
 // copy both the email text and the screenshot together so i can ctrl+v once in outlook
 async function copyRichEmailWithScreenshot() {
   flushEmailPreview();
@@ -4037,7 +4066,7 @@ async function copyRichEmailWithScreenshot() {
   const htmlParagraphs = escapeHtml(plainText).replace(/\n/g, "<br>");
   let fullHtml = "<div style=\"font-family: Calibri, Arial, sans-serif; font-size: 11pt;\">" + htmlParagraphs;
 
-  const screenshotDataUrl = appState.screenshotBlob ? await readAsDataUrl(appState.screenshotBlob) : "";
+  const screenshotDataUrl = appState.screenshotBlob ? await buildEmailScreenshot(appState.screenshotBlob) : "";
   if (screenshotDataUrl !== "") {
     fullHtml = fullHtml + "<br><br><img src=\"" + screenshotDataUrl + "\" alt=\"Tekion AWP Screenshot\" style=\"max-width: 720px; border: 1px solid #cccccc;\" />";
   }
